@@ -1,7 +1,6 @@
 # Swarm prompts
 
-Adapted from [Hugging Face pi-swarm](https://github.com/huggingface/pi-swarm/blob/1159f9b546a7af901d20787f75e3ccb56f9a7dbe/src/prompts/SWARM.md) under Apache-2.0.
-This version uses A0 Lite tools, a separate coordinator and controller-managed workspaces.
+Use A0 Lite tools, a separate coordinator and controller-managed workspaces.
 
 ## team
 
