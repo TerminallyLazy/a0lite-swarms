@@ -47,8 +47,14 @@ HELP = """Swarm
   /swarm resolve [id] @member <observed outcome>
   /swarm resume <id>                 Recover a supervisor or attach here
   /swarm stop [id] [@member]         Preserve the board, results and files"""
+CHAT_KEY = "a0lite_swarms"
 tray = ""
 watcher = None
+
+
+def saved_run():
+    # Chats saved under the original plugin ID still point to the same run journal.
+    return chat.meta.get(CHAT_KEY) or chat.meta.get("pi_swarm", "")
 
 
 def base():
@@ -63,7 +69,7 @@ def catalog(root):
 def select(root, requested="", *, reading=False):
     if requested:
         return store.locate(root, requested)
-    saved = chat.meta.get("pi_swarm", "")
+    saved = saved_run()
     if saved and (root / saved).is_dir():
         return store.locate(root, saved)
     runs = catalog(root)
@@ -101,7 +107,7 @@ def attach(directory):
     if session.local() and chat.meta:
         if not chat.saved:
             chat.save()
-        chat.update("pi_swarm", directory.name)
+        chat.update(CHAT_KEY, directory.name)
         if watcher:
             watcher.cancel()
         tray = ""
@@ -258,7 +264,7 @@ else:
     @after("core.kernel.start", order=900)
     def reconnect(call):
         global watcher
-        if (name := chat.meta.get("pi_swarm")) and box.on_terminal():
+        if (name := saved_run()) and box.on_terminal():
             try:
                 directory = store.locate(base(), name)
                 if store.snapshot(directory)["phase"] not in store.FINAL | {"planned"}:

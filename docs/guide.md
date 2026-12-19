@@ -1,4 +1,4 @@
-# Using Pi Swarm
+# Using a0lite-swarms
 
 [Installation and first run](../README.md) · [Sample plan](../examples/smoke-plan.json) · [Verification](verification.md)
 

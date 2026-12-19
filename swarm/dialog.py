@@ -1,4 +1,4 @@
-"""Read-only Lite dialogs for the Pi Swarm board and stall triage."""
+"""Read-only Lite dialogs for the swarm board and stall triage."""
 
 from datetime import datetime
 from pathlib import Path

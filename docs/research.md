@@ -1,4 +1,4 @@
-# How Pi Swarm maps to Agent Zero Lite
+# a0lite-swarms architecture and upstream comparison
 
 This review follows [Pi Swarm 0.1.0 at 1159f9b](https://github.com/huggingface/pi-swarm/blob/1159f9b546a7af901d20787f75e3ccb56f9a7dbe/package.json#L1-L29) and [Agent Zero Lite 0.16.0 at 337aef8](https://github.com/agent0ai/a0lite/blob/337aef887aacca1792befcd205d1d37d19d8d333/a0lite/core/__init__.py#L1-L3). The upstream tests below describe the behavior used to design the port. They are separate from evidence of a run on Lite.
 
@@ -46,7 +46,7 @@ Pi's [Git sign-off check](https://github.com/huggingface/pi-swarm/blob/1159f9b54
 
 ## Other deliberate differences
 
-| Concern | Pi | Lite |
+| Concern | Upstream | a0lite-swarms |
 | --- | --- | --- |
 | Planning and prompts | [Section overlays and Git variants](https://github.com/huggingface/pi-swarm/blob/1159f9b546a7af901d20787f75e3ccb56f9a7dbe/src/prompts.ts#L128-L190) under Pi's configuration | Tool-free planning completion or a saved plan. The [validated snapshot](../swarm/plan.py) stores resolved swarm sections and hashes. Project overlays use Lite trust rules. |
 | Operator controls | [Board overlay](https://github.com/huggingface/pi-swarm/blob/1159f9b546a7af901d20787f75e3ccb56f9a7dbe/src/ui/board.ts#L24-L85), [shortcuts and demo scenes](https://github.com/huggingface/pi-swarm/blob/1159f9b546a7af901d20787f75e3ccb56f9a7dbe/src/index.ts#L1147-L1214) | Lite approval dialog, status line and [command views](../swarm/view.py). Send instructions with `/swarm post`. |

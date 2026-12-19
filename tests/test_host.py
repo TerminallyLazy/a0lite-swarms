@@ -72,7 +72,7 @@ class HostCase(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         self.addCleanup(self.stop_children)
         config = self.home / "config/.a0lite"
-        plugin = config / "plugins/terminallylazy/pi_swarm"
+        plugin = config / "plugins" / json.loads((ROOT / "plugin.json").read_text())["name"]
         plugin.mkdir(parents=True)
         for folder in ("extensions", "swarm", "prompts"):
             shutil.copytree(ROOT / folder, plugin / folder, ignore=shutil.ignore_patterns("__pycache__"))

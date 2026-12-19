@@ -1,10 +1,10 @@
-# Pi Swarm for Agent Zero Lite
+# a0lite-swarms
 
-[![A0 Lite Plugin](https://api.agent-zero.ai/lite/plugins/badge.svg?repo=terminallylazy/pi-swarm-a0lite)](https://www.agent-zero.ai/p/lite/plugins/?repo=terminallylazy/pi-swarm-a0lite)
+[![A0 Lite Plugin](https://api.agent-zero.ai/lite/plugins/badge.svg?repo=terminallylazy/a0lite-swarms)](https://www.agent-zero.ai/p/lite/plugins/?repo=terminallylazy/a0lite-swarms)
 
-Split a coding task across parallel [A0 Lite](https://github.com/agent0ai/a0lite) workers. Approve their briefs, follow handoffs on a shared board and review the exact revision a verifier tested. The team keeps working when you close the chat.
+Run a team of coding agents in [Agent Zero Lite](https://github.com/agent0ai/a0lite). Approve their briefs, follow handoffs on a shared board and review the exact revision a verifier tested. The team keeps working when you close the chat.
 
-This community port of [Hugging Face’s Pi Swarm](https://github.com/huggingface/pi-swarm) runs directly on Lite’s Python provider and terminal APIs. It needs no Pi, Node.js or extra Python packages.
+The plugin uses Lite’s provider and terminal APIs. Its Python code needs only the standard library and Lite itself.
 
 ## Install
 
@@ -13,11 +13,11 @@ Use A0 Lite 0.16.0 or later in the 0.x series, Python 3.12+ and a POSIX environm
 Run these commands in Lite, one at a time.
 
 ```text
-/plugins check TerminallyLazy/pi-swarm-a0lite
-/plugins install TerminallyLazy/pi-swarm-a0lite
+/plugins check TerminallyLazy/a0lite-swarms
+/plugins install TerminallyLazy/a0lite-swarms
 ```
 
-From a shell, use `a0lite plugins check TerminallyLazy/pi-swarm-a0lite` to inspect the manifest. Once you trust the plugin, install it with `a0lite plugins install -y TerminallyLazy/pi-swarm-a0lite`. The `-y` flag confirms the installation.
+From a shell, use `a0lite plugins check TerminallyLazy/a0lite-swarms` to inspect the manifest. Once you trust the plugin, install it with `a0lite plugins install -y TerminallyLazy/a0lite-swarms`. The `-y` flag confirms the installation.
 
 Run `/reload` in an existing chat, then `/swarm help`. Append `@v0.1.0` to the GitHub repository name at install time to pin this release. A pinned installation stays on that tag when you run an update.
 
@@ -47,13 +47,13 @@ The private SQLite journal under `$A0LITE_HOME/swarms` includes conversations an
 
 ## Updates and offline installation
 
-Finish or stop active teams before updating, disabling or removing the plugin. The installed plugin ID is `terminallylazy/pi_swarm`.
+Finish or stop active teams before updating, disabling or removing the plugin. The installed plugin ID is `terminallylazy/a0lite_swarms`.
 
 ```text
-/plugins update terminallylazy/pi_swarm
+/plugins update terminallylazy/a0lite_swarms
 ```
 
-To use a local copy instead, download the [release ZIP and checksum](https://github.com/TerminallyLazy/pi-swarm-a0lite/releases/latest), verify the ZIP against `SHA256SUMS`, unpack it and run `python3 scripts/install-local.py` from the extracted folder. The script leaves existing installations untouched. Local copies have no remote update source.
+To use a local copy instead, download the [release ZIP and checksum](https://github.com/TerminallyLazy/a0lite-swarms/releases/latest), verify the ZIP against `SHA256SUMS`, unpack it and run `python3 scripts/install-local.py` from the extracted folder. The script leaves existing installations untouched. Local copies have no remote update source.
 
 ## Documentation
 
@@ -62,4 +62,4 @@ To use a local copy instead, download the [release ZIP and checksum](https://git
 - [Real-host checks and their limits](docs/verification.md)
 - [Contributing](CONTRIBUTING.md)
 
-This project adapts [huggingface/pi-swarm](https://github.com/huggingface/pi-swarm) under [Apache-2.0](LICENSE). See [NOTICE](NOTICE).
+Licensed under [Apache-2.0](LICENSE). See [NOTICE](NOTICE) for upstream attribution and changes.
