@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+.venv/
+.ruff_cache/
+dist/
+.a0lite/
+.env
+.env.*
+swarm-output/
+run.db
+run.db-*

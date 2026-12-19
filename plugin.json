@@ -1,0 +1,12 @@
+{
+  "name": "terminallylazy/pi_swarm",
+  "title": "Pi Swarm",
+  "description": "Run parallel coding agents in isolated workspaces. Follow handoffs on a shared board, verify changes and recover interrupted runs.",
+  "version": "0.1.0",
+  "a0lite": ">=0.16.0,<1",
+  "categories": [
+    "multi-agent",
+    "orchestration",
+    "coding"
+  ]
+}

@@ -1,0 +1,193 @@
+"""Opt-in smoke tests using real A0 Lite processes and a loopback-only SSE provider."""
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from swarm import control, store
+
+ROOT = Path(__file__).resolve().parents[1]
+ENTRY = os.environ.get("A0LITE_ENTRY")
+PLAN = json.loads((ROOT / "examples/smoke-plan.json").read_text())
+
+
+class Provider(BaseHTTPRequestHandler):
+    """A script returns either assistant text or a batch of tool calls."""
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        try:
+            answer = self.server.case.response(body)
+        except Exception as exc:
+            self.server.case.errors.append(exc)
+            self.send_error(400)
+            return
+        if isinstance(answer, str):
+            delta = {"content": answer}
+        else:
+            # Repeat call IDs across model rounds, as some native providers do.
+            calls = [{"index": i, "id": f"call_{i}", "function": {"name": name, "arguments": json.dumps(args)}}
+                     for i, (name, args) in enumerate(answer)]
+            delta = {"tool_calls": calls}
+        event = {"choices": [{"delta": delta}], "usage": {"prompt_tokens": 100, "completion_tokens": 10}}
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        try:
+            self.wfile.write(f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n".encode())
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # A recovery test may have interrupted the client.
+
+    def log_message(self, *args):
+        pass
+
+
+@unittest.skipUnless(ENTRY, "Set A0LITE_ENTRY to the host's a0lite/__main__.py")
+class HostCase(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.home = root / ".a0lite"
+        self.project = root / "project"
+        self.project.mkdir()
+        self.base = store.project(self.home, self.project)
+        self.env = {"HOME": str(root), "PATH": os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"],
+                    "A0LITE_HOME": str(self.home),
+                    "GIT_CONFIG_NOSYSTEM": "1", "LC_ALL": "C"}
+        self.entry = str(Path(ENTRY).resolve(strict=True))
+        self.errors = []
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Provider)
+        self.server.case = self
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.addCleanup(self.stop_children)
+        config = self.home / "config/.a0lite"
+        plugin = config / "plugins/terminallylazy/pi_swarm"
+        plugin.mkdir(parents=True)
+        for folder in ("extensions", "swarm", "prompts"):
+            shutil.copytree(ROOT / folder, plugin / folder, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copy(ROOT / "plugin.json", plugin)
+        settings = {"model": "script", "provider": "stub", "update": "off",
+                    "providers": {"stub": {"url": f"http://127.0.0.1:{self.server.server_port}", "key": ""}}}
+        (config / "config.json").write_text(json.dumps(settings))
+
+    def stop_children(self):
+        for directory in store.runs(self.base):
+            with store.transaction(directory) as tx:
+                if tx.run["phase"] not in store.FINAL:
+                    control.stop(tx, "Test teardown")
+                owners = ["supervisor", *tx.run["members"]]
+            self.wait(directory, lambda _: not any(store.live(directory, key) for key in owners), 8, check=False)
+
+    def cli(self, *args):
+        result = subprocess.run([sys.executable, self.entry, "swarm", *args], env=self.env, cwd=self.project,
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("failed to load", result.stderr)
+        return result.stdout
+
+    def wait(self, directory, predicate, timeout=30, check=True):
+        end = time.monotonic() + timeout
+        while True:
+            if check and self.errors:
+                raise self.errors[0]
+            state = store.snapshot(directory)
+            if predicate(state):
+                return state
+            if time.monotonic() > end or (check and state.get("error")):
+                members = {name: (m["state"], m["activity"]) for name, m in state["members"].items()}
+                self.fail(f"{state['phase']} {state.get('error', '')} {members}")
+            time.sleep(.05)
+
+    def member(self, body):
+        return re.search(r"You are @([\w-]+), the ", body["messages"][0]["content"])[1]
+
+
+class HostSmoke(HostCase):
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.project, env=self.env, text=True).strip()
+
+    def response(self, body):
+        self.assertEqual(body["model"], "script")
+        messages = body["messages"]
+        if not body.get("tools"):
+            self.assertIn(PLAN["goal"], messages[-1]["content"])
+            return json.dumps(PLAN)
+        member = self.member(body)
+        tools = {t["function"]["name"] for t in body["tools"]}
+        self.assertEqual("terminal" in tools, member != "coordinator")
+        self.assertEqual("swarm_finish" in tools, member == "coordinator")
+        self.assertEqual("swarm_land" in tools, member in ("impl", "tests"))
+        done = [m["content"] for m in messages if m["role"] == "tool"]
+        if not done:
+            if member in ("impl", "tests"):
+                self.overlap.wait(timeout=10)
+            return [("read_board", {})]
+        if member == "coordinator":
+            self.assertIn("checks passed", done[0])
+            return [("swarm_finish", {"summary": "Both addition cases passed."})]
+        if member == "verifier":
+            checks = "python3 -m unittest -v test_sum_pair && python3 -c 'from sum_pair import add; assert add(-2,-3)==-5'"
+            if len(done) == 1:
+                return [("terminal", {"command": checks + " && git rev-parse HEAD"})]
+            if len(done) == 2:
+                self.assertIn("OK", done[-1])
+                artifact = re.search(r"\b[0-9a-f]{40,64}\b", done[-1])[0]
+                text = f"@coordinator checks passed for {artifact} with {checks}"
+                return [("post_message", {"kind": "result", "text": text})]
+        elif len(done) == 1:
+            file, source = self.files[member]
+            command = f"printf '%s\\n' {shlex.quote(source)} > {file}"
+            command += f" && git add {file} && git commit -m {member}"
+            return [("terminal", {"command": command}), ("swarm_land", {})]
+        elif len(done) == 3:
+            self.assertRegex(done[-1], r"\b[0-9a-f]{40,64}\b")
+            return [("post_message", {"text": f"@verifier check {self.files[member][0]} {done[-1]}"})]
+        self.assertIn("Posted #", done[-1])
+        return [("swarm_wait", {})]
+
+    @unittest.skipUnless(shutil.which("git"), "Git required")
+    def test_git_handoff(self):
+        self.git("init", "-q", "-b", "main")
+        original = self.project / "existing.txt"
+        original.write_text("base\n")
+        self.git("add", "existing.txt")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base")
+        original.write_text("uncommitted\n")
+        before = self.git("rev-parse", "HEAD"), self.git("status", "--porcelain")
+        self.overlap = threading.Barrier(2)
+        self.files = {
+            "impl": ("sum_pair.py", "def add(a, b): return a + b"),
+            "tests": ("test_sum_pair.py", "import unittest\nfrom sum_pair import add\n"
+                      "class Cases(unittest.TestCase):\n    def test_add(self):\n"
+                      "        self.assertEqual(add(2, 3), 5)\n        self.assertEqual(add(-1, 1), 0)"),
+        }
+        preview = self.cli(PLAN["goal"])
+        directory, = store.runs(self.base)
+        self.assertIn(directory.name, preview)
+        self.assertEqual(store.snapshot(directory)["phase"], "planned")
+        self.assertFalse((directory / "work").exists())
+        self.cli("start", directory.name)
+        run = self.wait(directory, lambda s: s["phase"] in store.FINAL)
+        self.assertEqual(run["phase"], "done", run["summary"])
+        self.assertEqual(run["turns"], 4)
+        self.assertIn("checks passed", self.cli("board", directory.name))
+        result = self.cli("result", directory.name)
+        self.assertIn(run["summary"], result)
+        self.assertIn(run["output"], result)
+        self.assertEqual(self.cli("result", directory.name), result)
+        self.assertEqual((self.git("rev-parse", "HEAD"), self.git("status", "--porcelain")), before)
+        self.assertEqual(original.read_text(), "uncommitted\n")
+        self.assertEqual(self.git("rev-parse", run["branch"]), run["signoff"]["proof"]["revision"])
+        for file, contents in self.files.values():
+            self.assertEqual(self.git("show", run["branch"] + ":" + file), contents)

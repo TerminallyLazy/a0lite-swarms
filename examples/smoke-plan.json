@@ -1,0 +1,21 @@
+{
+  "id": "smoke",
+  "goal": "Create sum_pair.py with a function add(a, b) that returns their sum. Add test_sum_pair.py and pass python3 -m unittest -v test_sum_pair.",
+  "members": [
+    {
+      "id": "impl",
+      "role": "worker",
+      "brief": "Own sum_pair.py only. Define add(a, b) returning a + b. Deliver your change and send the handoff to @verifier."
+    },
+    {
+      "id": "tests",
+      "role": "worker",
+      "brief": "Own test_sum_pair.py only. Use unittest and from sum_pair import add. Check add(2, 3) equals 5 and add(-1, 1) equals 0. Deliver the tests and send the handoff to @verifier."
+    },
+    {
+      "id": "verifier",
+      "role": "verifier",
+      "brief": "After both @impl and @tests hand off, run python3 -m unittest -v test_sum_pair. Also try a negative sum. Send passing evidence to @coordinator or report the failure to its owner."
+    }
+  ]
+}
