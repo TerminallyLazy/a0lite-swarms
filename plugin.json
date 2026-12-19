@@ -1,6 +1,6 @@
 {
   "name": "terminallylazy/a0lite_swarms",
-  "title": "a0lite-swarms",
+  "title": "Swarms",
   "description": "Run parallel coding agents in isolated workspaces. Follow handoffs on a live terminal board, verify changes and recover interrupted runs.",
   "version": "0.1.1",
   "a0lite": ">=0.16.0,<1",
