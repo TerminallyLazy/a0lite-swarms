@@ -1,4 +1,4 @@
-# a0lite-swarms
+# Swarms for A0 Lite
 
 [![A0 Lite Plugin](https://api.agent-zero.ai/lite/plugins/badge.svg?repo=terminallylazy/a0lite-swarms)](https://www.agent-zero.ai/p/lite/plugins/?repo=terminallylazy/a0lite-swarms)
 
