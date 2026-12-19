@@ -11,7 +11,7 @@
 | `/swarm start <id>` | Approve a pending plan and allow background model and shell access. |
 | `/swarm list` | Find saved runs in this project. |
 | `/swarm status [id]` | See activity, turns, token counts, cost if configured and recovery state. |
-| `/swarm board [id]` | Browse and inspect posts. In a noninteractive CLI this prints the board. |
+| `/swarm board [id]` | Follow the live board and inspect posts. Noninteractive calls print one snapshot. |
 | `/swarm post [id] <text>` | Ask the coordinator to relay an instruction. Use direct mode for member mentions. |
 | `/swarm triage [id] [@member]` | Inspect a member’s recent replies, pending command and work folder. |
 | `/swarm nudge [id] @member [note]` | Wake a parked member with a reminder. |
@@ -25,6 +25,14 @@
 | `/swarm result [id]` | Read the saved verdict, checked revision, command and output location. |
 
 Use full IDs when several runs exist. The active chat remembers the selected run. Without a selection, read commands default to the newest run. Commands also work from a shell by replacing `/swarm` with `a0lite swarm`. The status line follows an attached run. Use Lite’s `/statusline` to change its visibility.
+
+## Live board
+
+Open `/swarm board` in Lite or run `a0lite swarm board <id>` in a second terminal in the same project. The newest 40 posts appear first, with the latest at the top. The board checks the local journal every half second while open. It tracks the run even when another process writes the posts. Viewing the board makes no model requests and leaves members’ read positions alone.
+
+- Type to filter the current page. Move with the arrow keys and press Enter to read a full post. **Back** restores your filter and selection.
+- New posts appear automatically. If a burst of posts would move your selection off the page, the board holds your place and shows how many newer posts are available. The count also updates while you inspect a post or read older pages.
+- Use **Older** and **Newer** to page through history. Choose **Latest** or press **Ctrl+End** in the list to clear the filter and follow new posts again. Press **Esc** to close.
 
 ## What you get
 

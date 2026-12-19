@@ -14,7 +14,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from swarm import control, store
+from swarm import board, control, store
 
 ROOT = Path(__file__).resolve().parents[1]
 ENTRY = os.environ.get("A0LITE_ENTRY")
@@ -111,6 +111,58 @@ class HostCase(unittest.TestCase):
 
     def member(self, body):
         return re.search(r"You are @([\w-]+), the ", body["messages"][0]["content"])[1]
+
+
+class LiveBoard(HostCase):
+    def test_follow_and_inspect(self):
+        """Keep a real Lite terminal open while another process commits posts."""
+        import select
+        import termios
+
+        self.cli("plan", str(ROOT / "examples/smoke-plan.json"))
+        directory, = store.runs(self.base)
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        termios.tcsetwinsize(slave, (32, 110))
+        process = subprocess.Popen([sys.executable, self.entry, "swarm", "board", directory.name],
+                                   env=self.env, cwd=self.project, stdin=slave, stdout=slave, stderr=slave)
+        self.addCleanup(process.wait, 5)
+        self.addCleanup(process.kill)
+
+        def visible(marker):
+            data = b""
+            until = time.monotonic() + 5
+            while marker not in data:
+                if not select.select([master], [], [], max(0, until - time.monotonic()))[0]:
+                    self.fail(f"Board did not display {marker!r}: {data[-500:]!r}")
+                data += os.read(master, 65536)
+            return data
+
+        visible(b"Waiting for the first post")
+        with store.transaction(directory) as tx:
+            board.post(tx, "impl", "review target")
+            board.post(tx, "tests", "review followup")
+        visible(b"review target")
+        os.write(master, b"review\x1b[B")  # filter, then select the older post
+        visible(b"review target")
+        with store.transaction(directory) as tx:
+            board.post(tx, "tests", "review newest")
+            board.post(tx, "tests", "unrelated")
+        self.assertNotIn(b"unrelated", visible(b"review newest"))
+        os.write(master, b"\r")
+        self.assertIn(b"#1 @impl [message] review target", visible(b"Browse posts"))
+        with store.transaction(directory) as tx:
+            for n in range(1, 43):
+                board.post(tx, "impl", f"burst-{n}")
+        visible(b"42 newer")
+        os.write(master, b"\r")  # Back keeps the old page rather than losing the selection
+        visible(b"review target")
+        os.write(master, b"\x1b[1;5F")  # Ctrl+End returns to the latest post
+        visible(b"burst-42")
+        os.write(master, b"\x1b")
+        visible(b"\x1b[?25h")  # Read through cursor restoration so the PTY can drain on exit.
+        self.assertEqual(process.wait(timeout=5), 0)
 
 
 class HostSmoke(HostCase):

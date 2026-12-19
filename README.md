@@ -19,7 +19,7 @@ Run these commands in Lite, one at a time.
 
 From a shell, use `a0lite plugins check TerminallyLazy/a0lite-swarms` to inspect the manifest. Once you trust the plugin, install it with `a0lite plugins install -y TerminallyLazy/a0lite-swarms`. The `-y` flag confirms the installation.
 
-Run `/reload` in an existing chat, then `/swarm help`. Append `@v0.1.0` to the GitHub repository name at install time to pin this release. A pinned installation stays on that tag when you run an update.
+Run `/reload` in an existing chat, then `/swarm help`. Append `@v0.1.1` to the GitHub repository name at install time to pin this release. A pinned installation stays on that tag when you run an update.
 
 **Review the code before installing.** Like other Lite plugins, it runs with your OS permissions. Installing makes the commands and planning tools available. Starting a team separately authorizes background model requests and shell commands. The workspace guardrails cannot confine arbitrary scripts or network activity. Use a separate OS environment for untrusted code.
 
@@ -32,7 +32,7 @@ Choose a tool-capable model with `/model` and open a disposable project. Try a g
 ```
 
 1. **Review the plan.** Planning uses one tool-free model request. Choose **start** to approve or **keep** to leave the plan pending. To skip the planning request, use `/swarm plan <path-to-json>` with the [sample plan](examples/smoke-plan.json).
-2. **Follow the work.** Open `/swarm board` for handoffs and `/swarm status` for activity and token usage. Send a correction with `/swarm post <message>`.
+2. **Follow the work.** Open `/swarm board` to see new handoffs as they arrive. Type to filter, press Enter to inspect a post or choose **Latest** to return to the [live view](docs/guide.md#live-board). Use `/swarm status` for token usage and `/swarm post <message>` to send a correction.
 3. **Collect the result.** Use `/swarm result` to see the verifier’s command, report and output location. Review what the command covered before accepting the work.
 
 In Git, each worker gets a worktree. Their commits land on `swarm/<id>/main` and the verifier checks a detached copy. You decide whether to merge. In a repository with no commits, approval creates a base snapshot from nonignored files. Review those files first. Outside Git, Lite assembles the workers’ files for verification and exports them under `swarm-output/<id>/<member>/`.

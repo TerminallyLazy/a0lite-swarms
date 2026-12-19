@@ -21,7 +21,7 @@ OPTIONS = {
     "start": "Approve a saved plan by its full id",
     "list": "List this project's runs",
     "status": "Show members, usage and recovery state",
-    "board": "Read the board",
+    "board": "Follow the live message board",
     "post": "Send an instruction to the coordinator or address members",
     "triage": "Inspect activity and unconfirmed commands",
     "nudge": "Send a reminder to @member",
@@ -40,7 +40,8 @@ HELP = """Swarm
   /swarm plan <file.json>            Preview a saved plan
   /swarm start <id>                  Approve background work and shell access
   /swarm list                        Find runs for this project
-  /swarm status|board|result [id]    Inspect a run
+  /swarm board [id]                  Follow new posts and inspect handoffs
+  /swarm status|result [id]          Inspect a run
   /swarm post [id] <text>            Send instructions
   /swarm triage [id] [@member]       Inspect a stalled member
   /swarm nudge|deliver|compact|retry|replace [id] @member

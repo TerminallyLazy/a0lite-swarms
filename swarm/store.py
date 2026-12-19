@@ -136,10 +136,10 @@ class Tx:
 
 
 @contextmanager
-def transaction(directory: Path, owner=None, *, write=True):
+def transaction(directory: Path, owner=None, *, write=True, timeout=30):
     """Fence every child write. One commit covers a post, its wakes and the tool receipt."""
     uri = (directory / "run.db").as_uri() + ("?mode=rw" if write else "?mode=ro")
-    with closing(sqlite3.connect(uri, uri=True, timeout=30, isolation_level=None)) as db:
+    with closing(sqlite3.connect(uri, uri=True, timeout=timeout, isolation_level=None)) as db:
         db.execute("PRAGMA synchronous=FULL")
         if db.execute("PRAGMA user_version").fetchone()[0] != 1:
             raise RuntimeError("Unsupported swarm database version")

@@ -8,7 +8,16 @@ The development host ran A0 Lite 0.16.0 with Python 3.15.1 on macOS and Git 2.56
 
 **Recovery.** [The interruption scenario](../tests/test_recovery.py) uses a plain directory and the same native host. After a confirmed write, it kills the detached supervisor and writer during inference. A fresh CLI resumes the same logical turn. The next write reaches disk, then the writer is killed before it receives a command result. The scheduler holds that action for inspection. The scenario records the observed outcome through the user command, then checks that the verifier and coordinator complete and the exported file contains exactly one of each line.
 
-**Operator controls.** In a disposable terminal session the local installer made the command available to Lite. Choosing **keep** left the preview pending. A separate board check used two synthetic posts and opened a reply in the native dialog. The dialogs used a dummy endpoint and did not require a model call.
+**Live board.** The [terminal scenario](../tests/test_host.py) opens the Lite board in a pseudo-terminal. A separate process commits synthetic messages to the same journal. The test checks that the open board receives new posts, keeps a filtered selection on the intended message and shows a count when 42 more posts arrive during inspection. It returns to the original page, jumps to the latest post and closes with Escape. No model call is needed.
+
+Run just the board scenario from the repository root with an installed Lite runtime.
+
+```sh
+A0LITE_ENTRY="$HOME/.a0lite/app/a0lite/__main__.py" \
+  "$HOME/.a0lite/app/.venv/bin/python" -m unittest -v tests.test_host.LiveBoard
+```
+
+**Operator controls.** In a disposable terminal session the local installer made the command available to Lite. Choosing **keep** left the preview pending.
 
 **Focused checks.** The smaller checks cover plan and prompt validation, shell guardrails, Git conflicts and partial setup, stale verifier inputs, unborn repositories, path conflicts and repeatable folder export.
 
