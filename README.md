@@ -1,6 +1,6 @@
-# Swarms for A0 Lite
-
 [![A0 Lite Plugin](https://api.agent-zero.ai/lite/plugins/badge.svg?repo=terminallylazy/a0lite-swarms)](https://www.agent-zero.ai/p/lite/plugins/?repo=terminallylazy/a0lite-swarms)
+
+# Swarms for A0 Lite
 
 Run a team of coding agents in [Agent Zero Lite](https://github.com/agent0ai/a0lite). Approve their briefs, follow handoffs on a shared board and review the exact revision a verifier tested. The team keeps working when you close the chat.
 
