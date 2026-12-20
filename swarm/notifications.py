@@ -9,6 +9,7 @@ from extensions import agent, chat, session
 from extensions import input as box
 
 from . import host, store, view
+from . import status as panel
 
 CHAT_KEY = "a0lite_swarms"
 RUNNING = {"planning", "preparing", "running", "collecting"}
@@ -23,7 +24,8 @@ def saved_run():
 
 def status():
     if len(_states) == 1:
-        return next(iter(_states.values()))
+        name, label = next(iter(_states.items()))
+        return "" if panel.covers(name) else label
     if _states:
         return f"◇ {len(_states)} swarms"
     return ""
@@ -176,6 +178,7 @@ def attach(directory):
         if not chat.saved:
             chat.save()
         _follow(directory, explicit=True)
+        panel.follow(directory)
 
 
 def _pending(root, selected):

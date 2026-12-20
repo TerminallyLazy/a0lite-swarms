@@ -19,7 +19,7 @@ Run these commands in Lite, one at a time.
 
 From a shell, use `a0lite plugins check TerminallyLazy/a0lite-swarms` to inspect the manifest. Once you trust the plugin, install it with `a0lite plugins install -y TerminallyLazy/a0lite-swarms`. The `-y` flag confirms the installation.
 
-Run `/reload` in an existing chat, then `/swarm help`. Append `@v0.2.0` to the GitHub repository name at install time to pin this release. A pinned installation stays on that tag when you run an update.
+Run `/reload` in an existing chat, then `/swarm help`. Append `@v0.2.1` to the GitHub repository name at install time to pin this release. A pinned installation stays on that tag when you run an update.
 
 **Review the code before installing.** Like other Lite plugins, it runs with your OS permissions. **Entering `/swarm <goal>` starts work immediately** and authorizes background model requests and shell commands. There is no default worker, total turn or dollar cap. Set [optional limits](docs/guide.md#configure) before starting if needed. The workspace guardrails cannot confine arbitrary scripts or network activity. Use a separate OS environment for untrusted code.
 
@@ -34,7 +34,8 @@ Choose a tool-capable model with `/model` and open a disposable project. Try a g
 That one command is enough. A detached supervisor plans and starts the team. The coordinator can read the board, nudge a worker, route a fix, retry a failed turn or request fresh verification. Routine messages stay on the board.
 
 - **Reply in chat.** If Lite asks for a decision, answer in plain language or use `/swarm answer <id> <reply>`. To steer the work, tell Lite what to pass on or use `/swarm @member <instruction>`.
-- **Watch if you want.** Open `/swarm board` for the [live view](docs/guide.md#live-board). Type to filter, press Enter to inspect a post or choose **Latest** to follow new posts. Use `/swarm status` for usage.
+- **Follow progress.** Open [`/swarm status`](docs/guide.md#live-status) for live activity and usage. Press **P** or run `/swarm status pin` to keep a summary above Lite’s status line while you type. Hide it with `/swarm status unpin`.
+- **Read handoffs.** Open the [live board](docs/guide.md#live-board) with `/swarm board`. Type to filter, press Enter to inspect a post or choose **Latest** to follow new posts.
 - **Review the result.** The brief report points to the output. Use `/swarm result` for the verifier’s command, report and tested revision. Use `/swarm stop` to end a run early.
 
 For a preview, use `/swarm plan <path-to-json>` with the [sample plan](examples/smoke-plan.json). A saved plan stays pending until `/swarm start <id>`.

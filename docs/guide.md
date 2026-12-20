@@ -19,7 +19,10 @@ The regular Lite agent also knows the plugin. Ask it to run a team, read the boa
 | `/swarm plan <file.json>` | Preview a saved plan without a planning request. |
 | `/swarm start <id>` | Approve a pending plan and allow background model and shell access. |
 | `/swarm list` | Find saved runs in this project. |
-| `/swarm status [id]` | See activity, turns, token counts, cost if configured and recovery state. |
+| `/swarm status [id]` | Follow member activity, turns, tokens, estimated cost when available and recovery state live. |
+| `/swarm status pin [id]` | Keep a compact live panel above Lite’s status line in this chat. |
+| `/swarm status unpin` | Hide the panel and clear the chat preference. |
+| `/swarm status once [id]` | Print a single snapshot and return to the prompt. |
 | `/swarm board [id]` | Follow the live board and inspect posts. Noninteractive calls print one snapshot. |
 | `/swarm @member <text>` | Send a message to a known member of the selected run. |
 | `/swarm post [id] <text>` | Address one or more `@members`. Unaddressed instructions go to the coordinator. |
@@ -36,6 +39,16 @@ The regular Lite agent also knows the plugin. Ask it to run a team, read the boa
 | `/swarm result [id]` | Read the saved verdict, checked revision, command and output location. |
 
 Use full IDs when several runs exist. The active chat remembers the selected run. Without a selection, read commands default to the newest run. Commands also work from a shell by replacing `/swarm` with `a0lite swarm`. The status line shows activity for one attached team or a count when several run together. Routine handoffs, retries and alerts stay on the board. Use Lite’s `/statusline` to change its visibility.
+
+## Live status
+
+Open `/swarm status` in chat or run `a0lite swarm status <id>` in a second terminal. The view checks the local journal every half second and redraws in place when the status changes. Use **↑** and **↓** to scroll, **Home** and **End** to jump, **Esc** to close or **Enter** to leave a snapshot in the terminal. Closing the view leaves the team running.
+
+In chat, press **P** to pin the summary and return to typing. You can also run `/swarm status pin` before starting a team. The panel shows the phase, active count, board post count and usage. When space allows, it lists members who need attention first, then active members. It leaves out goals, tool arguments and replies. Open the full view to inspect details.
+
+Lite remembers the panel when you resume or reload this chat in the same project. It clears the rows when the team finishes. An unnamed pin follows the next team you select. Use `/swarm status pin <id>` to keep the panel on a specific run. Press **P** again in the pinned run’s live view or run `/swarm status unpin` to switch it off.
+
+For scripts, `a0lite swarm status` prints one snapshot when input or output is redirected. Use `a0lite swarm status once` to get the same behavior in an interactive shell. Reading status makes no model requests, leaves board cursors unchanged and does not transfer control of a team.
 
 ## Live board
 

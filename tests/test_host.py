@@ -112,33 +112,71 @@ class HostCase(unittest.TestCase):
     def member(self, body):
         return re.search(r"You are @([\w-]+), the ", body["messages"][0]["content"])[1]
 
-
-class LiveBoard(HostCase):
-    def test_follow_and_inspect(self):
-        """Keep a real Lite terminal open while another process commits posts."""
+    def terminal(self, *args):
+        """Exercise the real Lite input box in a private terminal."""
         import select
         import termios
 
-        self.cli("plan", str(ROOT / "examples/smoke-plan.json"))
-        directory, = store.runs(self.base)
         master, slave = os.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, slave)
         termios.tcsetwinsize(slave, (32, 110))
-        process = subprocess.Popen([sys.executable, self.entry, "swarm", "board", directory.name],
+        process = subprocess.Popen([sys.executable, self.entry, *args],
                                    env=self.env, cwd=self.project, stdin=slave, stdout=slave, stderr=slave)
         self.addCleanup(process.wait, 5)
         self.addCleanup(process.kill)
 
-        def visible(marker):
+        def visible(*markers):
             data = b""
             until = time.monotonic() + 5
-            while marker not in data:
+            while not all(marker in data for marker in markers):
                 if not select.select([master], [], [], max(0, until - time.monotonic()))[0]:
-                    self.fail(f"Board did not display {marker!r}: {data[-500:]!r}")
-                data += os.read(master, 65536)
+                    self.fail(f"Lite did not display {markers!r}: {data[-500:]!r}")
+                data = re.sub(rb"\x1b\[[0-9;]*m", b"", data + os.read(master, 65536))
             return data
 
+        return master, process, visible
+
+
+class LiveStatus(HostCase):
+    def test_refresh_pin_and_reload(self):
+        """An externally created run updates in place, even without a new board post."""
+        self.cli("plan", str(ROOT / "examples/smoke-plan.json"))
+        directory, = store.runs(self.base)
+        master, _, visible = self.terminal()
+        visible(b"Commands")
+        os.write(master, b"/swarm status\r")
+        visible(b"Swarm status", b"Swarm plan")
+        with store.transaction(directory) as tx:
+            tx.run.update(phase="running", turns=7)
+            tx.run["members"]["impl"].update(state="working", input=1234, activity="Inspecting results")
+        visible(b"1,234 tokens", b"Inspecting results")
+        os.write(master, b"p")
+        visible(b"@impl working")
+        os.write(master, b"keep this draft")
+        visible(b"keep this draft")
+        with store.transaction(directory) as tx:
+            tx.run["members"]["impl"]["input"] = 5678
+        screen = visible(b"5,678 tokens", b"script", b"keep this draft")
+        self.assertLess(screen.index(b"5,678 tokens"), screen.rindex(b"script"))
+        self.assertLess(screen.rindex(b"script"), screen.rindex(b"keep this draft"))
+        os.write(master, b"\x03")
+        visible(b"Commands")
+        os.write(master, b"/reload\r")
+        visible(b"@impl working", b"5,678 tokens", b"Run /info")
+        self.assertEqual(self.cli("status"), self.cli("status", "once", directory.name))
+        self.assertEqual(store.snapshot(directory), tx.run)
+        with store.transaction(directory) as tx:
+            control.stop(tx, "Status test complete")
+        self.assertNotIn(b"@impl working", visible(b"Commands"))
+
+
+class LiveBoard(HostCase):
+    def test_follow_and_inspect(self):
+        """Keep a real Lite terminal open while another process commits posts."""
+        self.cli("plan", str(ROOT / "examples/smoke-plan.json"))
+        directory, = store.runs(self.base)
+        master, process, visible = self.terminal("swarm", "board", directory.name)
         visible(b"Waiting for the first post")
         with store.transaction(directory) as tx:
             board.post(tx, "impl", "review target")

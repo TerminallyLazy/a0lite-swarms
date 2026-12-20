@@ -16,11 +16,13 @@ The development host ran A0 Lite 0.16.0 with Python 3.15.1 on macOS and Git 2.56
 
 **Live board.** The [terminal scenario](../tests/test_host.py) opens the Lite board in a pseudo-terminal. A separate process commits synthetic messages to the same journal. The test checks that the open board receives new posts, keeps a filtered selection on the intended message and shows a count when 42 more posts arrive during inspection. It returns to the original page, jumps to the latest post and closes with Escape. No model call is needed.
 
-Run just the board scenario from the repository root with an installed Lite runtime.
+**Live status.** The [status scenario](../tests/test_host.py) opens a real Lite chat on a synthetic run created outside the chat. It changes member activity and token counts without posting to the board, pins the panel above Lite’s status line, checks that a draft survives an update and reloads the chat. It compares noninteractive and explicit snapshots, checks that the journal state stayed unchanged and confirms the panel disappears when the run stops. No provider requests are needed.
+
+Run the two terminal scenarios from the repository root with an installed Lite runtime.
 
 ```sh
 A0LITE_ENTRY="$HOME/.a0lite/app/a0lite/__main__.py" \
-  "$HOME/.a0lite/app/.venv/bin/python" -m unittest -v tests.test_host.LiveBoard
+  "$HOME/.a0lite/app/.venv/bin/python" -m unittest -v tests.test_host.LiveStatus tests.test_host.LiveBoard
 ```
 
 **Terminal delivery.** In a separate disposable Lite pseudo-terminal, a single goal started the team. The only additional user input was a plain-language answer. The saved chat scrollback contained one locale question and one final report with the output directory. The activation dialog and routine board posts were absent.

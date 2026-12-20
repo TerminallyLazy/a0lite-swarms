@@ -34,6 +34,23 @@ def compact(run):
     return f"◇ {phase(run)} · {working}/{len(run['members'])} active · {posts}"
 
 
+def count(value, unit):
+    return f"{value:,} {unit}{'s' if value != 1 else ''}"
+
+
+def usage(run):
+    tokens = sum(m["input"] + m["output"] for m in run["members"].values())
+    priced = {"inputUsdPerMillion", "outputUsdPerMillion"} <= run["policy"].keys()
+    cost = f"~{run['cost']:.5f} USD" if priced and not run.get("unknown_cost") else ""
+    return tokens, cost
+
+
+def supervised(directory):
+    # Reading status should not create missing lock files for an offline run.
+    return any((directory / f"{key}.lock").exists() and store.live(directory, key)
+               for key in ("supervisor", "monitor"))
+
+
 def reply(run):
     question = run.get("question")
     if not question:
@@ -75,8 +92,7 @@ def preview(run):
 def status(run, directory):
     if run["phase"] == "planned":
         return preview(run)
-    tokens = sum(m["input"] + m["output"] for m in run["members"].values())
-    cost = "unavailable" if run.get("unknown_cost") or not {"inputUsdPerMillion", "outputUsdPerMillion"} <= run["policy"].keys() else f"~{run['cost']:.5f} USD"
+    tokens, cost = usage(run)
     lines = [f"{run['id']}  {compact(run)}", run["goal"]]
     if question := run.get("question"):
         lines.extend([question["text"], reply(run)])
@@ -85,15 +101,15 @@ def status(run, directory):
     elif run["phase"] not in store.FINAL:
         if not run.get("autonomous"):
             lines.append(f"Manual recovery. Enable background recovery with /swarm resume {run['id']}")
-        elif not store.live(directory) and not store.live(directory, "monitor"):
+        elif not supervised(directory):
             lines.append("Supervisor offline. Lite retries while attached." if run.get("delivery", {}).get("chat")
                          else f"Supervisor offline. Reattach with /swarm resume {run['id']}")
         elif run["phase"] == "planning":
             lines.append("Lite is assigning workers and a verifier in the background.")
-    lines.append(f"{run['turns']} turns   {tokens:,} tokens   cost {cost}")
+    lines.append(f"{count(run['turns'], 'turn')}   {count(tokens, 'token')}   cost {cost or 'unavailable'}")
     if run["phase"] != "planning":
         for name, m in run["members"].items():
-            lines.append(f"@{name:<15} {m['state']:<9} {m['turns']} turns · {m['input'] + m['output']:,} tokens"
+            lines.append(f"@{name:<15} {m['state']:<9} {count(m['turns'], 'turn')} · {count(m['input'] + m['output'], 'token')}"
                          + (f" · {m['recoveries']} recovered" if m["recoveries"] else "")
                          + (f" · retries {m['repairs']}" if m.get("repairs") else "")
                          + (f" · {flat(m['activity'])[:120]}" if m["activity"] else ""))
