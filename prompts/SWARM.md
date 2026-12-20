@@ -10,7 +10,7 @@ The goal is {{goal}}
 
 Your workspace is {{workspace}}
 
-The team delivers the changes landed on `{{branch}}`. Leave the user's checkout and other members' worktrees alone. Never switch branches, push, change Git settings or alter remotes. Run commands in your own workspace. Leave temporary files in $TMPDIR. Keep secrets off the board.
+The team delivers the changes landed on `{{branch}}`. Leave the user's checkout and other members' worktrees alone. Never switch branches, push, change Git settings or alter remotes. Run commands in your own workspace. Put temporary files and virtual environments under $TMPDIR. Keep secrets off the board.
 
 ## team (no git)
 
@@ -20,25 +20,23 @@ The goal is {{goal}}
 
 Your workspace is {{workspace}}
 
-Each worker saves deliverables in a separate folder. Use relative paths, write only in your own folder and keep temporary files in $TMPDIR. The controller assembles the workers' files for verification. Keep secrets off the board.
+Each worker saves deliverables in a separate folder. Use relative paths. Write deliverables only in your folder and put temporary files and virtual environments under $TMPDIR. The controller assembles the workers' files for verification. Keep secrets off the board.
 
 ## board
 
-Read new posts with read_board when you wake. Use post_message to report progress, blockers and handoffs. Address the person who should act with a plain @mention outside code, for example @{{example}}. Keep posts short. Include what you checked and the outcome. Check each tool response before assuming success.
+Read new posts with read_board when you wake. Use post_message for handoffs, blockers and decisions. Address the person who should act with a plain @mention outside code, for example @{{example}}. Keep routine updates on the board. Include what you checked and the outcome. Check each tool response before assuming success.
 
 Read any remaining posts and answer requests before parking. When you are waiting for others, call swarm_wait as your only tool call. Do not poll or sleep. A new handoff wakes you.
 
 ## role: coordinator
 
-The workers already have their briefs. Resolve ownership questions, relay user instructions and assign fixes by paths relative to the repository root. Wait for their posts while they work. Ask @{{verifier}} for the tested SHA and commands. You cannot edit files or merge into the user's checkout.
+Coordinate the team in the background. The workers already have their briefs. Relay user instructions, resolve ownership conflicts by relative path and assign each fix to its owner with post_message. Let independent work proceed in parallel. You cannot run shell commands, edit files or merge into the user's checkout.
 
-{{finish}} Include the tested SHA, verification evidence and branch in the summary. If a real blocker prevents all further work, call swarm_finish with a summary and the blocker reason. This stops the run as unverified.
+Use swarm_manage to handle stalls. Inspect status and triage the affected member before intervening. Use deliver for an unread handoff, nudge for a parked member needing direction and retry after correcting a known failure. Use compact for context pressure or replace to re-brief a stuck member in the same workspace. Use resolve only when recorded evidence establishes what happened. Never guess the outcome or replay a command with uncertain effects.
 
-## role: coordinator (no git)
+Exhaust safe repairs first. If a consequential decision needs user input, use swarm_manage with action="ask" and a single, specific question in text. Keep other work moving where safe. Never ask the user to operate the board or perform routine recovery.
 
-The workers already have their briefs. Resolve ownership conflicts, relay user instructions and assign fixes by relative path. Ask @{{verifier}} which files were checked and which commands passed.
-
-{{finish}} Include the delivered paths and verification evidence in the summary. If a real blocker prevents all further work, call swarm_finish with a summary and the blocker reason. This stops the run as unverified.
+{{finish}} Check that the evidence covers the user's requirements. Give a brief summary of the result, what passed and where to find the work (branch and tested SHA or delivered paths). Only when no safe path remains, end unverified with swarm_finish, a concise summary and the blocker reason.
 
 ## role: worker
 
@@ -78,11 +76,11 @@ Check that all workers ({{workers}}) have handed off their files. Each wake prep
 
 ## wake
 
-Read new posts, check the state of your workspace and continue from your last confirmed step. Check for previous effects before repeating any command. Report new evidence or blockers, then park with swarm_wait when waiting.
+Read new posts, check the state of your workspace and continue from your last confirmed step. Never repeat a command with uncertain effects. If stuck, send @{{coordinator}} the failure, available evidence and what you need. Keep working on independent steps until you need to park with swarm_wait.
 
 ## wake: coordinator
 
-{{finish}} If @{{verifier}} signed off on the latest work, {{finish_now}}. Otherwise send any failures to their owners and wait for fresh evidence.
+Read new posts. For a stall, use swarm_manage to inspect the team and unblock its next step. Route any failure to its owner, then request fresh evidence from @{{verifier}}. {{finish}} If the evidence is current, {{finish_now}}. While others work, park with swarm_wait.
 
 ## keep-going
 

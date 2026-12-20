@@ -63,6 +63,7 @@ class Workspaces(unittest.TestCase):
         ws.setup(self.directory, run)
         ws.prepare(run, "verify")
         first = self.commit("impl", "impl.py", "answer = 42")
+        self.assertEqual("", ws.landed_revision(run, "impl"))
         self.assertEqual(first, ws.land(run, "impl"))
         ws.prepare(run, "verify")
         with self.assertRaisesRegex(RuntimeError, "@tests"):
@@ -70,6 +71,11 @@ class Workspaces(unittest.TestCase):
         second = self.commit("tests", "test_impl.py", "from impl import answer")
         merged = ws.land(run, "tests")
         self.assertEqual(git(self.root, "show", "-s", "--format=%P", merged), f"{first} {second}")
+        self.assertEqual(merged, ws.landed_revision(run, "impl"))
+        code = self.path("impl") / "impl.py"
+        code.write_text("pending amendment")
+        self.assertEqual("", ws.landed_revision(run, "impl"))
+        code.write_text("answer = 42")
         self.assertEqual(merged, ws.land(run, "impl"))
         with self.assertRaisesRegex(RuntimeError, "clean checkout"):
             ws.evidence(run)
@@ -91,6 +97,7 @@ class Workspaces(unittest.TestCase):
         (self.root / "note").write_text("other user edit")
         self.assertIn("note", ws.checkout_changes(run))
         self.commit("tests", "test_impl.py", "assert False")
+        self.assertEqual("", ws.landed_revision(run, "tests"))
         with self.assertRaisesRegex(RuntimeError, "@tests"):
             ws.evidence(run)
 
@@ -144,8 +151,31 @@ class Workspaces(unittest.TestCase):
         self.assertNotEqual(proof, ws.evidence(run))
         self.assertEqual(0o111, (self.path("verify") / "start.sh").stat().st_mode & 0o111)
         (self.path("tests") / "start.sh").write_text("different")
-        with self.assertRaisesRegex(RuntimeError, "conflict"):
+        with self.assertRaisesRegex(RuntimeError, "@impl and @tests.*conflict.*start.sh"):
             ws.evidence(run)
+
+    def test_custom_python_environment_is_not_a_deliverable(self):
+        run = self.plan("folder")
+        ws.setup(self.directory, run)
+        worker = self.path("impl")
+        env = worker / ".build-tools"
+        (env / "bin").mkdir(parents=True)
+        (env / "pyvenv.cfg").write_text("home = /opt/python\n")
+        (env / "bin" / "python3").symlink_to("/opt/python/bin/python3")
+        (worker / "env").mkdir()
+        (worker / "env" / "settings.py").write_text("enabled = True")
+        (self.path("tests") / "test.py").write_text("from env import settings")
+        ws.prepare(run, "verify")
+        self.assertTrue(ws.evidence(run))
+        output = Path(ws.collect(run)) / "impl"
+        for destination in (self.path("verify"), output):
+            self.assertFalse((destination / env.name).exists())
+            self.assertTrue((destination / "env" / "settings.py").is_file())
+        # A symlink masquerading as an environment marker cannot hide worker files.
+        (env / "pyvenv.cfg").unlink()
+        (env / "pyvenv.cfg").symlink_to(worker / "env" / "settings.py")
+        with self.assertRaisesRegex(RuntimeError, "@impl.*build-tools/pyvenv.cfg.*regular file"):
+            ws.prepare(run, "verify")
 
     def test_collection_confines_sources_and_targets_and_is_repeatable(self):
         run = self.plan("folder")

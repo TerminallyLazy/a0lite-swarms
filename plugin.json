@@ -1,8 +1,8 @@
 {
   "name": "terminallylazy/a0lite_swarms",
   "title": "Swarms",
-  "description": "Run parallel coding agents in isolated workspaces. Follow handoffs on a live terminal board, verify changes and recover interrupted runs.",
-  "version": "0.1.1",
+  "description": "Start a background team with /swarm. Lite assigns parallel workers, resolves stalls and reports verified results. Follow handoffs on the live board.",
+  "version": "0.2.0",
   "a0lite": ">=0.16.0,<1",
   "categories": [
     "multi-agent",

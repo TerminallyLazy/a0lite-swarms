@@ -64,7 +64,7 @@ def post(tx, author, text, kind="message", to=None, ref=None, *, notify=True, pr
             wakes.update(p["from"] for p in tx.posts(thread - 1) if p["thread"] == thread)
     if author == "system":
         wakes = set(targets)
-    if author == "user" and run["policy"]["userPosts"] == "via-coordinator":
+    if author == "user" and (run["policy"]["userPosts"] == "via-coordinator" or (not direct and not wakes)):
         direct = ["coordinator"]
         wakes = set(direct)
     recipients = [name for name in roster if notify and name in wakes and name != author]
@@ -75,6 +75,8 @@ def post(tx, author, text, kind="message", to=None, ref=None, *, notify=True, pr
     tx.db.execute("INSERT INTO posts VALUES(?,?)", (seq, encode(entry)))
     run["seq"] = seq
     for name in recipients:
+        if name in direct:
+            roster[name]["handoff"] = seq
         wake(roster[name], seq)
     return entry
 

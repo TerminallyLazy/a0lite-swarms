@@ -47,14 +47,20 @@ class PlanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             plan.validate(dict(proposal, policy={"budgetUsd": 8}), ROOT)
 
-    def test_limits_are_checked_before_approval(self):
+    def test_roster_drives_parallelism_unless_user_sets_a_limit(self):
         defaults = plan.policy({})
-        self.assertEqual(defaults["maxActiveTurns"], 2)
+        self.assertIsNone(defaults["maxActiveTurns"])
+        self.assertIsNone(defaults["maxTurns"])
+        self.assertEqual(defaults["userPosts"], "direct")
         self.assertEqual(defaults["board"]["wake"], ["mention"])
+        self.assertEqual(plan.policy({"maxActiveTurns": None, "maxTurns": None}), defaults)
+        limits = {"maxActiveTurns": 2, "maxTurns": 64, "userPosts": "via-coordinator"}
+        self.assertEqual(plan.policy(limits), defaults | limits)
         valid = plan.policy({"board": {"wake": ["thread", "mention", "thread"], "maxPosts": 5},
                              "budgetUsd": 2, "inputUsdPerMillion": 1, "outputUsdPerMillion": 3.5})
         self.assertEqual(valid["board"], {"wake": ["thread", "mention"], "maxPosts": 5})
-        for settings in ({"maxTurns": False}, {"maxSteps": 0}, {"board": {"wake": []}}, {"board": {"maxPost": 3}},
+        for settings in ({"maxTurns": False}, {"maxActiveTurns": 0}, {"maxSteps": None},
+                         {"maxSteps": 0}, {"board": {"wake": []}}, {"board": {"maxPost": 3}},
                          {"board": {"minPostGapS": -1}}, {"budgetUsd": 2}, {"timeLimitMinutes": float("inf")},
                          {"budgetUsd": 3, "inputUsdPerMillion": 1, "outputUsdPerMillion": float("nan")}):
             with self.subTest(settings=settings), self.assertRaises(ValueError):
@@ -90,7 +96,10 @@ class PlanTests(unittest.TestCase):
             self.assertEqual("their combined files" in verifier, not git)
             self.assertIn('kind="result"', verifier)
             self.assertIn("@coordinator", verifier)
-            self.assertIn("no terminal", plan.render(run, "coordinator"))
+            coordinator = plan.render(run, "coordinator")
+            self.assertIn("no terminal", coordinator)
+            self.assertIn("swarm_manage", coordinator)
+            self.assertNotIn("swarm_manage", worker)
 
     @patch("swarm.plan.time.time", return_value=1000)
     def test_after_restart_the_finish_window_uses_the_original_deadline(self, _):

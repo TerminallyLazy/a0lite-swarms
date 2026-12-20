@@ -14,7 +14,7 @@ from pathlib import Path
 from core.extensions import after, wrap
 from extensions import agent, chat, compact, llm, terminal, tools
 
-from . import control, guard, host, member, plan, store, workspace
+from . import control, effects, guard, host, member, orchestrator, plan, store, workspace
 
 TEXT = {"type": "string"}
 SCHEMAS = {
@@ -24,6 +24,8 @@ SCHEMAS = {
     "swarm_wait": ({}, []),
     "swarm_land": ({}, []),
     "swarm_finish": ({"summary": TEXT, "blocker": TEXT}, ["summary"]),
+    "swarm_manage": ({"action": {"type": "string", "enum": list(orchestrator.ACTIONS)},
+                      "member": TEXT, "text": TEXT}, ["action"]),
     "terminal": ({"command": TEXT}, ["command"]),
 }
 
@@ -61,7 +63,7 @@ class Turn:
         self.finished = False
         self.allowed = {"post_message", "read_board", "swarm_wait"}
         if self.m["role"] == "coordinator":
-            self.allowed.add("swarm_finish")
+            self.allowed.update(("swarm_finish", "swarm_manage"))
         else:
             self.allowed.add("terminal")
             if not self.verifier and self.run["git"]:
@@ -103,9 +105,15 @@ class Turn:
         async def run_terminal(command):
             guard.check(command, self.cwd, self.scratch, verifier=self.verifier)
             before, gap = _evidence(self.run) if self.verifier else ("", "")
+            observation = effects.capture(self.run, self.name, command)
             # Fresh foreground sessions give every command a known working directory.
-            with self.tx():
+            with self.tx() as tx:
                 self.check_time()
+                action = tx.run["members"][self.name]["inflight"]
+                if not action or action.get("invocation") != self.invocation or action["dispatched"]:
+                    raise store.LostLease("Terminal call is no longer pending")
+                action.update(dispatched=True, before=observation, runner=os.getpid())
+                tx.event("dispatch_terminal", self.name, invocation=self.invocation, pid=os.getpid())
             self.dispatched = True
             previous = ""
             result = await native.run(command=command, reset=True, wait=30)
@@ -135,9 +143,12 @@ class Turn:
             async def action(**args):
                 _validate(key, args)
                 with self.tx() as tx:
-                    result = member.board_call(tx, self.name, key, args)
+                    if key == "swarm_manage":
+                        result = orchestrator.manage(tx, self.directory, **args)
+                    else:
+                        result = member.board_call(tx, self.name, key, args)
                     message = self.record(tx, result, True)
-                    if key == "swarm_wait":
+                    if key == "swarm_wait" or (key == "swarm_manage" and args["action"] == "ask"):
                         control.park(tx, self.name)
                     if key == "swarm_finish" and tx.run["phase"] == "collecting":
                         control.park(tx, self.name, "Collecting")
@@ -147,7 +158,9 @@ class Turn:
                 self.finished = state not in store.ACTIVE
                 return result
 
-            return tools.Tool(key, plan.render(self.run, self.name, "tool: " + key), schema, action)
+            description = (orchestrator.COORDINATOR_HELP if key == "swarm_manage"
+                           else plan.render(self.run, self.name, "tool: " + key))
+            return tools.Tool(key, description, schema, action)
 
         if "terminal" in self.allowed and not native:
             raise RuntimeError("A0 Lite terminal is not available")
@@ -171,22 +184,55 @@ class Turn:
             control.park(tx, self.name, "Parked at board limit")
         return message
 
-    async def invoke(self, call):
+    async def wait_command(self, action):
+        """The runner owns the shell and saves its receipt even if this process dies."""
+        child = host.launch(self.directory, self.run, *self.owner, invocation=action["invocation"])
+        while child.poll() is None:
+            await asyncio.sleep(.1)
+        with store.transaction(self.directory, self.owner, write=False) as tx:
+            history = tx.history(self.name)
+            if (tx.run["members"][self.name]["inflight"] or len(history) != action["position"] + 1
+                    or history[-1].get("tool_call_id") != self.call["id"]):
+                raise RuntimeError("Terminal runner exited without a receipt")
+            self.messages[:] = history
+
+    async def command(self, invocation):
+        """Read the one authorized call from the journal, never from argv or the environment."""
+        with store.transaction(self.directory, self.owner, write=False) as tx:
+            action = tx.run["members"][self.name]["inflight"]
+            self.messages = tx.history(self.name)
+            calls = control.pending(self.messages)
+            if (not action or action.get("invocation") != invocation or action["dispatched"]
+                    or action["position"] != len(self.messages) or not calls
+                    or calls[0]["function"]["name"] != "terminal"):
+                raise store.LostLease("This invocation has already been claimed")
+        host.require_binding(self.run)
+        self.bind()
+        await self.invoke(calls[0], invocation=invocation)
+
+    async def invoke(self, call, *, invocation=""):
         self.call, self.recorded, self.tested = call, False, None
+        self.invocation = invocation
         self.dispatched = False
         function = call["function"]
         key = function["name"]
-        with self.tx() as tx:
-            member.intent(tx, self.name, call)
+        if not invocation:
+            with self.tx() as tx:
+                action = member.intent(tx, self.name, call)
+            if key == "terminal" and key in self.allowed:
+                return await self.wait_command(action)
         try:
             if key not in self.allowed:
                 raise ValueError("Unknown tool. Choose from " + ", ".join(sorted(self.allowed)))
-            if key in ("swarm_wait", "swarm_finish") and (
+            args = json.loads(function["arguments"] or "{}")
+            _validate(key, args)
+            if key == "swarm_wait" and len(control.pending(self.messages)) != 1:
+                raise ValueError("Park only after the last action in your reply")
+            alone = key == "swarm_finish" or (key == "swarm_manage" and args["action"] == "ask")
+            if alone and (
                 self.messages[-1]["role"] != "assistant" or len(self.messages[-1]["tool_calls"]) != 1
             ):
                 raise ValueError("Call this tool alone")
-            args = json.loads(function["arguments"] or "{}")
-            _validate(key, args)
             result = await tools.invoke(self.tools[key], args)
             if self.recorded:
                 return
@@ -220,7 +266,7 @@ class Turn:
             with self.tx() as tx:
                 m = tx.run["members"][self.name]
                 if m["steps"] >= tx.run["policy"]["maxSteps"]:
-                    control.hold(tx, self.name, "Step limit reached. Review this member before continuing.")
+                    control.hold(tx, self.name, "Step limit reached. Summarize progress and focus the next turn.")
                     return
                 if control.budget_spent(tx.run):
                     control.stop(tx, "Cost limit reached or provider usage unavailable")
@@ -241,16 +287,16 @@ class Turn:
                 self.finished = member.remember(tx, self.name, self.messages, llm.usage)
 
 
-async def execute(directory, name, token):
+async def execute(directory, name, token, invocation=""):
     """The member lock prevents duplicate workers across supervisor restarts."""
-    with store.lease(directory, name) as acquired:
+    with store.lease(directory, "command-" + invocation if invocation else name) as acquired:
         if not acquired:
             return 0
         try:
             with store.transaction(directory, (name, token), write=False):
                 worker = Turn(directory, name, token)
                 worker.check_time()
-            task = asyncio.create_task(worker.work())
+            task = asyncio.create_task(worker.command(invocation) if invocation else worker.work())
             try:
                 while not task.done():
                     await asyncio.wait([task], timeout=.35)

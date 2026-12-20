@@ -2,7 +2,7 @@
 
 This review follows [Pi Swarm 0.1.0 at 1159f9b](https://github.com/huggingface/pi-swarm/blob/1159f9b546a7af901d20787f75e3ccb56f9a7dbe/package.json#L1-L29) and [Agent Zero Lite 0.16.0 at 337aef8](https://github.com/agent0ai/a0lite/blob/337aef887aacca1792befcd205d1d37d19d8d333/a0lite/core/__init__.py#L1-L3). The upstream tests below describe the behavior used to design the port. They are separate from evidence of a run on Lite.
 
-The decisive difference is who owns a run. Pi ties the coordinator to the current conversation and [stops the swarm on session shutdown](https://github.com/huggingface/pi-swarm/blob/1159f9b546a7af901d20787f75e3ccb56f9a7dbe/src/index.ts#L444-L448). In Lite, the conversation is a client of a detached supervisor. Closing it leaves approved work running. The coordinator is a separate board participant with no terminal.
+The decisive difference is who owns a run. Pi ties the coordinator to the current conversation and [stops the swarm on session shutdown](https://github.com/huggingface/pi-swarm/blob/1159f9b546a7af901d20787f75e3ccb56f9a7dbe/src/index.ts#L444-L448). In Lite, the conversation is a client of a detached supervisor. Closing it leaves approved work running. The coordinator uses the board and management tools in its own process. Only workers and the verifier have terminal access.
 
 ## What survives in the original
 
@@ -22,19 +22,25 @@ Lite [serializes answers](https://github.com/agent0ai/a0lite/blob/337aef887aacca
 
 Lite normally [starts all tool calls in one reply together and saves results after the batch](https://github.com/agent0ai/a0lite/blob/337aef887aacca1792befcd205d1d37d19d8d333/a0lite/extensions/agent.py#L217-L234). A crash after a file write could leave the assistant's request on disk without the outcome. The [member loop](../swarm/worker.py) keeps parallelism across members and executes each member's calls in order. It checkpoints the complete assistant reply, records a call's intent, then records its result before advancing. [Call position](../swarm/member.py) matters because [Gemini can generate the same call ID in later replies](https://github.com/agent0ai/a0lite/blob/337aef887aacca1792befcd205d1d37d19d8d333/a0lite/plugins/a0lite/gemini/extensions/gemini.py#L102-L112). Keeping the original message dictionaries also preserves provider metadata such as [Codex reasoning items](https://github.com/agent0ai/a0lite/blob/337aef887aacca1792befcd205d1d37d19d8d333/a0lite/plugins/a0lite/codex/extensions/codex.py#L137-L157).
 
+## Background orchestration
+
+A direct goal starts with a durable `planning` record. [The planner](../swarm/planner.py) uses the configured Lite provider without tools, checks the roster and corrects malformed replies before the supervisor creates workspaces. The goal and host settings stay fixed. Default scheduling admits all eligible workers. A verifier waits for workers to finish their current turns so it can check a coherent copy.
+
+[The orchestrator](../swarm/orchestrator.py) handles stalled teams, retries, evidence checks and questions. The coordinator can read the board, post handoffs and use `swarm_manage` to intervene while independent members keep working. The foreground Lite agent gets [session guidance and native tools](../extensions/swarm.py) on the same journal. A question has an ID so a reply to an earlier question cannot accidentally answer the next one. The [notification watcher](../swarm/notifications.py) tracks which chat received each question or final result. The monitor stays alive when the user closes the terminal.
+
 ## Recovery boundaries
 
-[The store](../swarm/store.py) keeps one SQLite database per run under the Lite home, grouped by canonical project path. A board post, its wake decisions and the call receipt share one transaction. The supervisor and each active member hold separate OS locks. A dispatch token prevents an older process from committing to a reassigned turn. [The scheduler](../swarm/scheduler.py) reserves a turn before launch and checks ownership before recovery.
+[The store](../swarm/store.py) keeps one SQLite database per run under the Lite home, grouped by canonical project path. A board post, its wake decisions and the call receipt share one transaction. The monitor, supervisor, each active member and each terminal invocation hold separate OS locks. A dispatch token prevents an older process from committing to a reassigned turn. [The scheduler](../swarm/scheduler.py) reserves a turn before launch and checks ownership before recovery.
 
 | Interruption | Expected behavior |
 | --- | --- |
 | Chat closes or reloads | The supervisor and workers continue. Use `/swarm status <id>` or `/swarm result <id>` to inspect them. |
-| Supervisor exits | `/swarm resume <id>` starts a replacement for approved work. Members still holding their locks keep ownership. |
+| Supervisor exits | The monitor starts a replacement for approved autonomous work, with bounded retries. A returning chat can also reattach. Members still holding their locks keep ownership. |
 | Worker exits at a confirmed checkpoint | The scheduler can continue from the stored conversation with bounded retries. An unfinished provider request may be sent again and charged again. |
-| A shell or Git landing may have acted before its result was saved | The member needs review. Inspect `/swarm triage <id> @member` and the workspace, then use `/swarm resolve <id> @member <observed outcome>`. The interrupted command is not automatically repeated. |
+| A shell or Git landing may have acted before its result was saved | A surviving terminal stores the result. Otherwise [local evidence checks](../swarm/effects.py) and Git receipts can establish a postcondition. The coordinator investigates ambiguity before asking the user. An uncertain action is never automatically replayed. |
 | Disk or project disappears | Recovery depends on intact local state, the original project and available provider settings. The plugin supplies no off-machine replica. |
 
-For a disputed Git landing, compare the worker tip with `refs/swarm/<id>/landed/<member>` and inspect the team branch. Git updates its two refs together, while SQLite commits the receipt separately. A database transaction cannot include a shell's external effects. Even after an operator resolves an interruption, a model can propose similar work again. The journal supports inspection and continuation without promising exactly-once external actions.
+To check an interrupted Git landing the supervisor compares the worker tip with `refs/swarm/<id>/landed/<member>` and checks the team branch. Git updates its two refs together, while SQLite commits the receipt separately. A database transaction cannot include a shell's external effects. Even after an operator resolves an interruption, a model can propose similar work again. The journal supports inspection and continuation without promising exactly-once external actions.
 
 ## What qualifies as finished
 
@@ -49,8 +55,8 @@ Pi's [Git sign-off check](https://github.com/huggingface/pi-swarm/blob/1159f9b54
 | Concern | Upstream | a0lite-swarms |
 | --- | --- | --- |
 | Planning and prompts | [Section overlays and Git variants](https://github.com/huggingface/pi-swarm/blob/1159f9b546a7af901d20787f75e3ccb56f9a7dbe/src/prompts.ts#L128-L190) under Pi's configuration | Tool-free planning completion or a saved plan. The [validated snapshot](../swarm/plan.py) stores resolved swarm sections and hashes. Project overlays use Lite trust rules. |
-| Operator controls | [Board overlay](https://github.com/huggingface/pi-swarm/blob/1159f9b546a7af901d20787f75e3ccb56f9a7dbe/src/ui/board.ts#L24-L85), [shortcuts and demo scenes](https://github.com/huggingface/pi-swarm/blob/1159f9b546a7af901d20787f75e3ccb56f9a7dbe/src/index.ts#L1147-L1214) | Lite approval dialog, status line and [command views](../swarm/view.py). Send instructions with `/swarm post`. |
-| Stalls and cost | [Waiter, unread and repeated-failure rules](https://github.com/huggingface/pi-swarm/blob/1159f9b546a7af901d20787f75e3ccb56f9a7dbe/src/controller/monitor.ts#L76-L145) | Durable wake positions, time and step limits, failure holds and operator triage. A dollar budget needs configured rates. Usage estimates can lag outstanding requests. |
+| Operator controls | [Board overlay](https://github.com/huggingface/pi-swarm/blob/1159f9b546a7af901d20787f75e3ccb56f9a7dbe/src/ui/board.ts#L24-L85), [shortcuts and demo scenes](https://github.com/huggingface/pi-swarm/blob/1159f9b546a7af901d20787f75e3ccb56f9a7dbe/src/index.ts#L1147-L1214) | Immediate goal launch, optional plan previews, native chat tools, status line and [command views](../swarm/view.py). |
+| Stalls and cost | [Waiter, unread and repeated-failure rules](https://github.com/huggingface/pi-swarm/blob/1159f9b546a7af901d20787f75e3ccb56f9a7dbe/src/controller/monitor.ts#L76-L145) | Durable wake positions, automatic retries, targeted coordinator intervention and optional limits. A dollar budget needs configured rates. Usage estimates can lag outstanding requests. |
 | Shell authority | [Bash analysis and Git pinning](https://github.com/huggingface/pi-swarm/blob/1159f9b546a7af901d20787f75e3ccb56f9a7dbe/src/guard.ts#L1-L21) | [Command checks](../swarm/guard.py), a restricted environment and fresh foreground shells. Scripts still run with the user's OS permissions. |
 
 The upstream [end-to-end fixture](https://github.com/huggingface/pi-swarm/blob/1159f9b546a7af901d20787f75e3ccb56f9a7dbe/test/e2e.test.ts#L87-L123) uses real Pi processes with a scripted provider. That distinction matters here too. A scripted model can demonstrate host wiring, scheduling, handoffs and recovery. It cannot establish the quality of a live model's plans, verify account access or guarantee that the verifier chose a meaningful test.

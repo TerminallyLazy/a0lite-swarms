@@ -33,13 +33,13 @@ class Recovery(HostCase):
                 # inference here, before it hands any more work to the terminal.
                 self.requested.set()
                 self.release.wait(15)
-            return [("terminal", {"command": """echo two >> records && python3 -c 'import time; time.sleep(20)'"""})]
+            return [("terminal", {"command": """echo two >> records && python3 -c 'import time; time.sleep(2); print("both committed")'"""})]
         if len(results) == 2:
-            self.assertIn("observed both lines", results[-1])
+            self.assertIn("both committed", results[-1])
             return [("post_message", {"text": "@verifier check records"})]
         return [("swarm_wait", {})]
 
-    def test_recover_confirmed_and_hold_ambiguous_effect(self):
+    def test_recover_checkpoint_and_finish_live_command_after_worker_loss(self):
         self.requested, self.release = threading.Event(), threading.Event()
         self.addCleanup(self.release.set)
         file = self.project / "plan.json"
@@ -59,16 +59,16 @@ class Recovery(HostCase):
         os.kill(run["supervisor"], signal.SIGKILL)
         os.kill(writer["pid"], signal.SIGKILL)
         self.release.set()
-        self.wait(directory, lambda _: not store.live(directory) and not store.live(directory, "writer"))
-        self.cli("resume", directory.name)
-        run = self.wait(directory, lambda _: path.read_text() == "one\ntwo\n")
+        # No terminal or chat is attached. The monitor must recover the supervisor.
+        original_pid = run["supervisor"]
+        run = self.wait(directory, lambda s: s.get("supervisor") and s["supervisor"] != original_pid
+                        and path.read_text() == "one\ntwo\n")
         current = run["members"]["writer"]
         self.assertEqual((current["turns"], current["recoveries"]), (1, 1))
         self.assertEqual(current["inflight"]["tool"], "terminal")
+        self.assertTrue(store.executing(directory, current))
         os.kill(current["pid"], signal.SIGKILL)
-        self.wait(directory, lambda r: r["members"]["writer"]["state"] == "review")
-        self.assertIn("echo two", self.cli("triage", directory.name, "@writer"))
-        self.cli("resolve", directory.name, "@writer", "observed both lines, do not repeat")
-        run = self.wait(directory, lambda r: r["phase"] in store.FINAL)
+        run = self.wait(directory, lambda r: r["phase"] in store.FINAL or r.get("question"))
+        self.assertFalse(run.get("question"))
         self.assertEqual(run["phase"], "done", run["summary"])
         self.assertEqual((Path(run["output"]) / "writer/records").read_text(), "one\ntwo\n")

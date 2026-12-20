@@ -29,6 +29,10 @@ def _text(value, name):
     return value.strip()
 
 
+def goal_text(value):
+    return _text(value, "goal")
+
+
 def _relative(text, root):
     """Keep an absolute path in a brief from directing edits to the user's checkout."""
     base = str(root).rstrip("/")
@@ -40,9 +44,9 @@ def _relative(text, root):
 
 
 def validate(raw: dict, root: Path) -> dict:
-    """Validate a proposed plan before showing it to the user for approval."""
+    """Validate member assignments before the host can stage or start a plan."""
     _fields(raw, "plan", {"id", "goal", "members"})
-    goal = _text(raw.get("goal"), "goal")
+    goal = goal_text(raw.get("goal"))
     label = _text(raw.get("id", goal), "plan id")
     slug = re.sub("[^a-z0-9]+", "-", label.lower()).strip("-")[:32].rstrip("-") or "swarm"
     if not isinstance(raw.get("members"), list):
@@ -70,7 +74,7 @@ def validate(raw: dict, root: Path) -> dict:
 
 def planning_prompt(goal: str, git: bool) -> str:
     """A single native completion proposes data. It gets no tools or launch authority."""
-    goal = _text(goal, "goal")
+    goal = goal_text(goal)
     artifact = "team commit SHA" if git else "saved paths"
     example = {
         "id": "fix-parser",
@@ -87,12 +91,16 @@ def planning_prompt(goal: str, git: bool) -> str:
     )
     return "\n".join((
         "Plan the requested work. Return only a JSON object with id, goal and members. No Markdown, tools or implementation.",
-        "Keep the original goal. Give each worker distinct files and a concrete acceptance check. Include exactly one verifier.",
-        "Use a short id for each member, starting with a letter, using lowercase ASCII letters, digits and hyphens.",
-        "The coordinator and monitor are automatic. Use relative paths. Each brief should say who receives the handoff.",
+        "Keep the original goal. Choose the number of parallel workers based on the independent deliverables. "
+        "There is no fixed worker quota. Use one worker for indivisible work and add workers only for distinct contributions.",
+        "Give each worker sole ownership of specific relative paths, a concrete acceptance check and a handoff recipient. "
+        "Define interfaces between dependent tasks. For research or analysis, assign distinct written artifacts.",
+        "Include at least one worker and exactly one verifier. The coordinator and monitor are automatic.",
+        "Use unique member ids of up to 32 lowercase ASCII letters, digits or hyphens, starting with a letter. "
+        "Reserve coordinator, monitor, supervisor, main, system and user. Use verifier only for the verifier.",
         "The verifier must run the actual tests unchanged and check each requirement on the real deliverable.",
         location,
-        "Use this shape for your answer.",
+        "Use this JSON shape. Choose the roster for the actual goal.",
         json.dumps(example),
         "The user supplied this goal.",
         json.dumps(goal, ensure_ascii=False),
@@ -106,11 +114,11 @@ def _number(value, name, *, zero=False):
 
 
 def policy(raw: dict) -> dict:
-    """Reject invalid limits before approval. Silently dropping a budget would be unsafe."""
-    counts = {"maxActiveTurns": 2, "maxTurns": 64, "maxSteps": 32}
+    """An omitted concurrency or run limit leaves scheduling to the roster."""
+    counts = {"maxActiveTurns": None, "maxTurns": None, "maxSteps": 32}
     times = {"stallSeconds": 300, "turnSeconds": 1800, "warnMinutes": 10, "finalMinutes": 3}
     rates = {"inputUsdPerMillion", "outputUsdPerMillion"}
-    defaults = {**counts, **times, "keepGoing": False, "userPosts": "via-coordinator", "board": {}}
+    defaults = {**counts, **times, "keepGoing": False, "userPosts": "direct", "board": {}}
     _fields(raw, "policy", set(defaults) | rates | {"budgetUsd", "timeLimitMinutes", "$schema"})
     result = defaults | raw
     result.pop("$schema", None)
@@ -118,6 +126,8 @@ def policy(raw: dict) -> dict:
     _fields(board, "board", {"wake", "maxLen", "maxPosts", "minPostGapS"})
     for settings, keys in ((result, counts), (board, ("maxLen", "maxPosts"))):
         for key in keys:
+            if key in ("maxActiveTurns", "maxTurns") and settings[key] is None:
+                continue  # Explicit null also clears a limit inherited from another Lite config.
             if key in settings and (type(settings[key]) is not int or settings[key] < 1):
                 raise ValueError(f"{key} must be a positive integer")
     for key in (set(times) | rates | {"timeLimitMinutes", "budgetUsd"}) & result.keys():

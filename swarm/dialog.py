@@ -15,8 +15,12 @@ PAGE = 40
 POLL_SECONDS = 0.5
 
 
+def _summary(run):
+    return "\n".join(filter(None, (view.compact(run), view.reply(run))))
+
+
 async def _choose(title, run, choices):
-    label = f"{title} · {run['id']}\n{view.compact(run)}\nType to filter · Enter to inspect · Esc to close"
+    label = f"{title} · {run['id']}\n{_summary(run)}\nType to filter · Enter to inspect · Esc to close"
     return await box.run(box.Box(label=view.clean(label), choices=choices, note="No matching entries"))
 
 
@@ -29,7 +33,7 @@ def _read_page(directory, end, shown):
         if last != shown:
             start = max(0, last - PAGE)
             page = {f"#{p['seq']}": p for p in reversed(tx.posts(start, last - start))}
-        return view.compact(tx.run), total, last, page
+        return _summary(tx.run), total, last, page
 
 
 def _select(menu, name):
@@ -148,12 +152,13 @@ async def triage(directory: Path):
     """Show blocked members first. Selecting a member never starts work."""
     while True:
         run = store.snapshot(directory)
+        if run["phase"] == "planning":
+            ui.write(view.status(run, directory))
+            return
         priority = {"review": 0, "failed": 1, "working": 2}
-        roster = sorted(run["members"].items(), key=lambda pair: priority.get(pair[1]["state"], 3))
-        choices = []
-        for name, member in roster:
-            detail = f"{member['state']} · read through #{member['cursor']} · {member['activity'] or member['brief']}"
-            choices.append((f"@{name}", view.flat(detail)[:240]))
+        target = run.get("question", {}).get("member")
+        roster = sorted(run["members"].items(), key=lambda pair: (pair[0] != target, priority.get(pair[1]["state"], 3)))
+        choices = [(f"@{name}", view.activity(member)[:240]) for name, member in roster]
         choices.append(("Refresh", "Check for changes"))
         choice = await _choose("Triage", run, choices)
         if not choice:

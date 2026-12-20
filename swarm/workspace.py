@@ -250,12 +250,58 @@ def _generated(path: Path) -> bool:
     return any(part in _CACHES for part in path.parts) or path.name.endswith(".pyc") or path.name == ".DS_Store"
 
 
+def _virtualenv(fd: int) -> bool:
+    """Recognize a Python environment by its layout, never by a guessed project name."""
+    try:
+        if not stat.S_ISREG(os.stat("pyvenv.cfg", dir_fd=fd, follow_symlinks=False).st_mode):
+            return False
+        with _read(fd, "pyvenv.cfg") as marker:
+            if not re.search(rb"^home\s*=", marker.read(4096), re.MULTILINE):
+                return False
+        binaries = os.open("bin", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+        try:
+            # uv and venv normally use links. Never open or follow their targets.
+            for entry in os.listdir(binaries):
+                if re.fullmatch(r"python(?:3(?:\.\d+)?)?", entry):
+                    mode = os.stat(entry, dir_fd=binaries, follow_symlinks=False).st_mode
+                    if stat.S_ISLNK(mode) or (stat.S_ISREG(mode) and mode & 0o111):
+                        return True
+        finally:
+            os.close(binaries)
+    except (OSError, RuntimeError):
+        pass  # A missing or unsafe marker does not exempt anything from normal checks.
+    return False
+
+
 def _changes(path, ignored=False) -> list[str]:
     args = ["status", "--porcelain", "--no-renames", "-z", "-uall", "--ignore-submodules=none"]
     if ignored:
         args.append("--ignored=matching")
-    return [s[3:] for s in _git(path, *args).split("\0") if s and
-            (s[:2] not in ("??", "!!") or not _generated(Path(s[3:])))]
+    entries = _git(path, *args).split("\0")
+    environments = set()
+    for entry in entries:
+        if entry[:2] not in ("??", "!!") or not entry.endswith(("/pyvenv.cfg", "/")):
+            continue
+        rel = Path(entry[3:])
+        folder = rel if entry.endswith("/") else rel.parent
+        if _generated(folder):
+            continue
+        try:
+            with _dirfd(path, folder) as fd:
+                if _virtualenv(fd):
+                    environments.add(folder)
+        except OSError:
+            pass  # Keep unrecognized paths in the change list.
+    changes = []
+    for entry in entries:
+        if not entry:
+            continue
+        if entry[:2] in ("??", "!!"):  # Tracked modifications always count.
+            rel = Path(entry[3:])
+            if _generated(rel) or any(rel.is_relative_to(env) for env in environments):
+                continue
+        changes.append(entry[3:])
+    return changes
 
 
 def _team(run) -> str:
@@ -272,7 +318,32 @@ def _ancestor(root, first, second) -> bool:
 
 
 def _landed(run, name):
-    return _git(run["root"], "rev-parse", "-q", "--verify", f"refs/swarm/{run['id']}/landed/{name}", ok=(0, 1))
+    ref = f"refs/swarm/{run['id']}/landed/{name}"
+    fields = _git(run["root"], "for-each-ref", "--format=%(refname) %(objectname) %(symref)", ref).split()
+    return fields[1] if len(fields) == 2 and fields[0] == ref else ""
+
+
+def _has_work(root, base, tip) -> bool:
+    return bool(base and tip and tip != base and _git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", base, tip))
+
+
+def landed_revision(run: dict, member_id: str) -> str:
+    """Reconcile an interrupted Git landing from its atomic ref receipt without retrying it."""
+    try:
+        if not run["git"] or member_id not in _workers(run):
+            return ""
+        path = _worktree(run, dict(run["members"][member_id]))
+        root, base, tip = run["root"], run["base"], _head(path)
+        if _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir") != run["common"]:
+            return ""
+        if not tip or _landed(run, member_id) != tip or _changes(path):
+            return ""
+        team = _team(run)
+        if _has_work(root, base, tip) and _ancestor(root, base, tip) and _ancestor(root, tip, team):
+            return team
+    except (KeyError, OSError, RuntimeError, ValueError):
+        pass  # Missing or inconsistent evidence leaves the effect unconfirmed.
+    return ""
 
 
 def land(run: dict, member_id: str) -> str:
@@ -287,7 +358,7 @@ def land(run: dict, member_id: str) -> str:
         return _digest(files)
     path = _worktree(run, member)
     root, base, old, tip = run["root"], run["base"], _team(run), _head(path)
-    if _changes(path) or tip == base or not _git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", base, tip):
+    if _changes(path) or not _has_work(root, base, tip):
         raise RuntimeError("Commit all worker changes before landing")
     if not _ancestor(root, base, old) or not _ancestor(root, base, tip):
         raise RuntimeError("Both branches must descend from the approved base")
@@ -358,18 +429,22 @@ def _files(path: Path) -> dict:
 
     _directory(path)
     for here, dirs, names, fd in os.fwalk(path, onerror=fail, follow_symlinks=False):
+        relative = Path(here).relative_to(path)
+        if relative.parts and "pyvenv.cfg" in names and _virtualenv(fd):
+            dirs.clear()
+            continue
         dirs[:] = [d for d in dirs if d not in _CACHES]
         for d in dirs:
             if not stat.S_ISDIR(os.stat(d, dir_fd=fd, follow_symlinks=False).st_mode):
-                raise RuntimeError(f"Unsupported directory link at {d!r}")
+                raise RuntimeError(f"Unsupported directory link at {str(relative / d)!r}")
         for name in names:
             if _generated(Path(name)):
                 continue
-            rel = str((Path(here) / name).relative_to(path))
+            rel = str(relative / name)
             try:
                 with _read(fd, name) as source:
                     files[rel] = _signature(source)
-            except OSError as exc:
+            except (OSError, RuntimeError) as exc:
                 raise RuntimeError(f"Cannot open {rel!r} as a regular file") from exc
     return files
 
@@ -404,17 +479,22 @@ def _inputs(run: dict, require_all: bool):
     manifests, sources, merged = {}, {}, {}
     for name, worker in _workers(run).items():
         path = Path(worker["path"])
-        files = manifests[name] = _files(path)
+        try:
+            files = manifests[name] = _files(path)
+        except (OSError, RuntimeError) as exc:
+            raise RuntimeError(f"@{name}: {exc}. Keep regular deliverables here and generated dependencies in $TMPDIR.") from exc
         if not files and require_all:
             raise RuntimeError(f"@{name} has no deliverable files")
         for rel, signature in files.items():
             if rel in merged and signature != merged[rel]:
-                raise RuntimeError(f"Workers have conflicting versions of {rel!r}. Decide who owns it.")
-            sources[rel] = path
+                raise RuntimeError(f"@{sources[rel][0]} and @{name} have conflicting versions of {rel!r}. Decide who owns it.")
+            sources[rel] = name, path
             merged[rel] = signature
     for rel in merged:
-        if any(str(parent) in merged for parent in Path(rel).parents):
-            raise RuntimeError(f"Workers have a file/directory conflict at {rel!r}")
+        for parent in Path(rel).parents:
+            if str(parent) in merged:
+                raise RuntimeError(f"File/directory conflict: @{sources[str(parent)][0]} owns {str(parent)!r}, "
+                                   f"@{sources[rel][0]} owns {rel!r}.")
     return _digest(manifests), sources, merged
 
 
@@ -467,7 +547,11 @@ def prepare(run: dict, member_id: str) -> None:
             path.rename(_archive(path))
             path.mkdir(mode=0o700)
         for rel, signature in merged.items():
-            _copy(sources[rel], Path(rel), path, Path(rel), signature)
+            owner, source = sources[rel]
+            try:
+                _copy(source, Path(rel), path, Path(rel), signature)
+            except RuntimeError as exc:
+                raise RuntimeError(f"@{owner}: {exc}") from exc
 
 
 def evidence(run: dict) -> str:

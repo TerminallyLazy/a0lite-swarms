@@ -12,31 +12,49 @@ def flat(value):
 
 
 def phase(run):
+    if run.get("question"):
+        return "awaiting answer"
     if run.get("error"):
         return "paused"
     if run["phase"] == "running":
         if any(m["state"] in {"failed", "review"} for m in run["members"].values()):
-            return "needs attention"
+            return "recovering" if run.get("autonomous") else "needs attention"
         if run.get("idle_alert"):
-            return "parked"
+            return "recovering" if run.get("autonomous") else "parked"
     return run["phase"]
 
 
 def compact(run):
+    posts = "1 post" if run["seq"] == 1 else f"{run['seq']} posts"
+    if run["phase"] == "planning":
+        attempt = run.get("planning_attempts", 0)
+        detail = f" · attempt {attempt}" if attempt else ""
+        return f"◇ {phase(run)}{detail} · {posts}"
     working = sum(m["state"] in store.ACTIVE for m in run["members"].values())
-    return f"◇ {phase(run)} · {working}/{len(run['members'])} active · {run['seq']} posts"
+    return f"◇ {phase(run)} · {working}/{len(run['members'])} active · {posts}"
+
+
+def reply(run):
+    question = run.get("question")
+    if not question:
+        return ""
+    if question.get("effect") and question.get("member"):
+        return f"/swarm resolve {run['id']} @{question['member']} <observed outcome>"
+    return f"/swarm answer {run['id']} <reply>"
 
 
 def preview(run):
     p = run["policy"]
+    active = f"Up to {p['maxActiveTurns']} concurrent turns" if p.get("maxActiveTurns") else "No concurrency cap"
+    turns = f"Up to {p['maxTurns']} turns" if p.get("maxTurns") else "No total turn cap"
     basis = (f"Worktrees from {run['base']}. Uncommitted edits stay in the original checkout."
              if run["base"] else "Unborn Git repository. Snapshot non-ignored files in a private index before branching."
              if run["git"] else "Separate folders. Export worker files under swarm-output/" + run["id"] + "/.")
     lines = [
         f"Swarm plan · {run['id']}",
         run["goal"], "",
-        f"{run['model']['provider']} / {run['model']['model']}   ·   {p['maxActiveTurns']} concurrent turns",
-        f"Up to {p['maxTurns']} turns, {p['maxSteps']} steps per turn, {p['turnSeconds']:g}s each.",
+        f"{run['model']['provider']} / {run['model']['model']}   ·   {active}",
+        f"{turns} · {p['maxSteps']} steps per turn · {p['turnSeconds']:g}s per turn",
         f"Project  {run['root']}", basis, "",
     ]
     for name, m in run["members"].items():
@@ -59,16 +77,26 @@ def status(run, directory):
         return preview(run)
     tokens = sum(m["input"] + m["output"] for m in run["members"].values())
     cost = "unavailable" if run.get("unknown_cost") or not {"inputUsdPerMillion", "outputUsdPerMillion"} <= run["policy"].keys() else f"~{run['cost']:.5f} USD"
-    lines = [f"{run['id']}  {compact(run)}", run["goal"],
-             f"{run['turns']} turns   {tokens:,} tokens   cost {cost}"]
-    for name, m in run["members"].items():
-        lines.append(f"@{name:<15} {m['state']:<9} {m['turns']} turns · {m['input'] + m['output']:,} tokens"
-                     + (f" · {m['recoveries']} recovered" if m['recoveries'] else "")
-                     + (f" · {flat(m['activity'])[:120]}" if m["activity"] else ""))
-    if run.get("error"):
-        lines.append(run["error"])
-    if run["phase"] not in store.FINAL and not store.live(directory):
-        lines.append(f"Supervisor idle. /swarm triage or /swarm resume {run['id']}")
+    lines = [f"{run['id']}  {compact(run)}", run["goal"]]
+    if question := run.get("question"):
+        lines.extend([question["text"], reply(run)])
+    elif run.get("error"):
+        lines.extend([run["error"], f"/swarm resume {run['id']}"])
+    elif run["phase"] not in store.FINAL:
+        if not run.get("autonomous"):
+            lines.append(f"Manual recovery. Enable background recovery with /swarm resume {run['id']}")
+        elif not store.live(directory) and not store.live(directory, "monitor"):
+            lines.append("Supervisor offline. Lite retries while attached." if run.get("delivery", {}).get("chat")
+                         else f"Supervisor offline. Reattach with /swarm resume {run['id']}")
+        elif run["phase"] == "planning":
+            lines.append("Lite is assigning workers and a verifier in the background.")
+    lines.append(f"{run['turns']} turns   {tokens:,} tokens   cost {cost}")
+    if run["phase"] != "planning":
+        for name, m in run["members"].items():
+            lines.append(f"@{name:<15} {m['state']:<9} {m['turns']} turns · {m['input'] + m['output']:,} tokens"
+                         + (f" · {m['recoveries']} recovered" if m["recoveries"] else "")
+                         + (f" · retries {m['repairs']}" if m.get("repairs") else "")
+                         + (f" · {flat(m['activity'])[:120]}" if m["activity"] else ""))
     if run["phase"] in store.FINAL:
         lines.append(result(run, directory))
     else:
@@ -78,6 +106,8 @@ def status(run, directory):
 
 def result(run, directory):
     if run["phase"] not in store.FINAL:
+        if question := run.get("question"):
+            return clean(f"{run['id']} is awaiting an answer.\n{question['text']}\n{reply(run)}")
         return f"{run['id']} is {phase(run)}. No final result yet."
     lines = [f"{run['id']} · " + ("verified" if run["phase"] == "done" else "stopped, unverified"),
              run["summary"]]
@@ -101,23 +131,52 @@ def posts(tx, after=0):
     return clean("\n\n".join(board.line(p) for p in data)) or "No posts yet."
 
 
-def triage(tx, name=""):
-    lines = []
-    if name and name not in tx.run["members"]:
+def activity(member):
+    detail = flat(member["activity"] or member["brief"])
+    if member["state"] == "review" and member.get("inflight"):
+        detail = f"Unconfirmed {member['inflight']['tool']} · {detail}"
+    return f"{member['state']} · read through #{member['cursor']} · {detail}"
+
+
+def triage(tx, name="", *, agent=False):
+    """Summarize the roster without moving a cursor or waking a member."""
+    run = tx.run
+    if name and name not in run["members"]:
         raise ValueError("Unknown member")
-    for key, m in tx.run["members"].items():
+    lines = [compact(run)]
+    if not agent and run.get("question"):
+        lines.extend([run["question"]["text"], reply(run)])
+    if run["phase"] == "planning":
+        return clean("\n".join(lines))
+    for key, m in run["members"].items():
         if name and key != name:
             continue
-        lines.append(f"@{key} · {m['state']} · {flat(m['activity'])}")
-        lines.append(f"  {m.get('path', '')}")
+        detail = activity(m)
+        lines.append(f"@{key} · {detail[:220] if agent else detail}")
+        if agent and not name:
+            continue
+        if not agent and m.get("path"):
+            lines.append(f"  {m['path']}")
         if m["inflight"] or name:
             history = tx.history(key)
             if outstanding := control.pending(history):
                 call = outstanding[0]["function"]
-                lines.append(f"  Pending {call['name']} {call['arguments']}")
+                args = flat(call["arguments"])[:400] if agent else call["arguments"]
+                lines.append(f"  Pending {call['name']} {args}")
+                if observed := (m.get("inflight") or {}).get("observation"):
+                    lines.append("  Observed · " + flat(observed))
             for row in history[-4:]:
                 if row["role"] in ("assistant", "tool") and row.get("content"):
                     lines.append(f"  {row['role']} · {flat(row['content'])[:300]}")
-    lines += ["", "Use /swarm nudge, deliver, compact, retry, replace or stop followed by @member.",
-              "After inspecting an interrupted effect, use /swarm resolve @member <observed outcome>."]
+    if not agent and run["phase"] == "running" and not run.get("question"):
+        if run.get("error"):
+            lines.extend([run["error"], f"/swarm resume {run['id']}"])
+        elif run.get("autonomous"):
+            lines.append("Recovery is automatic. Lite will ask if it needs a decision.")
+        else:
+            target = "@" + (name or "member")
+            lines.extend([f"Enable background recovery with /swarm resume {run['id']}",
+                          f"Manual controls · /swarm nudge|deliver|compact|retry|replace|stop {run['id']} {target}"])
+            if any(m["state"] == "review" for k, m in run["members"].items() if not name or k == name):
+                lines.append(f"After inspecting the outcome, use /swarm resolve {run['id']} {target} <observed outcome>")
     return clean("\n".join(lines))

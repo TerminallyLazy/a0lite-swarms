@@ -86,7 +86,7 @@ class HostCase(unittest.TestCase):
             with store.transaction(directory) as tx:
                 if tx.run["phase"] not in store.FINAL:
                     control.stop(tx, "Test teardown")
-                owners = ["supervisor", *tx.run["members"]]
+                owners = ["monitor", "supervisor", *tx.run["members"]]
             self.wait(directory, lambda _: not any(store.live(directory, key) for key in owners), 8, check=False)
 
     def cli(self, *args):
@@ -174,6 +174,7 @@ class HostSmoke(HostCase):
         messages = body["messages"]
         if not body.get("tools"):
             self.assertIn(PLAN["goal"], messages[-1]["content"])
+            self.assertTrue(self.release_plan.wait(10), "The CLI waited for the planner")
             return json.dumps(PLAN)
         member = self.member(body)
         tools = {t["function"]["name"] for t in body["tools"]}
@@ -218,18 +219,20 @@ class HostSmoke(HostCase):
         original.write_text("uncommitted\n")
         before = self.git("rev-parse", "HEAD"), self.git("status", "--porcelain")
         self.overlap = threading.Barrier(2)
+        self.release_plan = threading.Event()
+        self.addCleanup(self.release_plan.set)
         self.files = {
             "impl": ("sum_pair.py", "def add(a, b): return a + b"),
             "tests": ("test_sum_pair.py", "import unittest\nfrom sum_pair import add\n"
                       "class Cases(unittest.TestCase):\n    def test_add(self):\n"
                       "        self.assertEqual(add(2, 3), 5)\n        self.assertEqual(add(-1, 1), 0)"),
         }
-        preview = self.cli(PLAN["goal"])
+        launched = self.cli(PLAN["goal"])
         directory, = store.runs(self.base)
-        self.assertIn(directory.name, preview)
-        self.assertEqual(store.snapshot(directory)["phase"], "planned")
+        self.assertIn(directory.name, launched)
+        self.assertEqual(store.snapshot(directory)["phase"], "planning")
         self.assertFalse((directory / "work").exists())
-        self.cli("start", directory.name)
+        self.release_plan.set()  # The original process has exited. No second command starts this run.
         run = self.wait(directory, lambda s: s["phase"] in store.FINAL)
         self.assertEqual(run["phase"], "done", run["summary"])
         self.assertEqual(run["turns"], 4)

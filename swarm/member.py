@@ -1,6 +1,7 @@
 """A member's durable turn, with one receipt for each call in a model reply."""
 
 import os
+import secrets
 import time
 
 from . import board, control, plan, workspace
@@ -9,6 +10,7 @@ from . import board, control, plan, workspace
 def begin(tx, name, opening):
     run = tx.run
     member = run["members"][name]
+    member.pop("spawn_failures", None)
     member.update(state="working", pid=os.getpid(), activity="Thinking")
     messages = tx.history(name)
     if not messages:
@@ -16,6 +18,9 @@ def begin(tx, name, opening):
     if not member["prompted"]:
         section = "wake: coordinator" if name == "coordinator" else "wake"
         wake = plan.render(run, name, section)
+        if name == "coordinator" and "swarm_manage" not in wake:
+            # Upgraded runs retain their original immutable prompt snapshot.
+            wake += "\nYou can now use swarm_manage for triage, repairs and essential user questions."
         posts = [p for p in tx.posts(member["cursor"]) if name in p["wake"]]
         if posts:
             wake += "\nBoard handoffs (read_board has full context):\n" + "\n".join(
@@ -46,10 +51,14 @@ def intent(tx, name, call):
         raise RuntimeError("Previous action has no receipt")
     action = dict(turn=m["turns"], step=m["steps"], position=len(tx.history(name)),
                   tool=call["function"]["name"], time=time.time())
+    if action["tool"] == "terminal":
+        action.update(invocation=secrets.token_hex(16), dispatched=False)
     m.update(inflight=action, activity=action["tool"])
     if m["role"] == "verifier" and action["tool"] == "terminal":
         m.pop("tested", None)
+        tx.run.pop("signoff", None)
     tx.event("intent", name, **action)
+    return action
 
 
 def receipt(tx, name, messages, call, text, ok=True):
@@ -62,6 +71,9 @@ def receipt(tx, name, messages, call, text, ok=True):
     tx.save(name, [*messages, message])
     tx.event("receipt", name, **action, ok=ok)
     m.update(inflight=None, activity="Thinking")
+    if ok and function["name"] in ("terminal", "swarm_land"):
+        tx.run["last_work"] = time.time()
+        tx.run.pop("stalled", None)
     control.tool_status(tx, name, function["name"], function["arguments"], ok)
     return message
 
@@ -84,11 +96,16 @@ def board_call(tx, name, tool, args):
         entry = board.post(tx, name, proof=proof, **args)
         m["writes"] += 1
         if proof:
+            if proof["revision"] != run.get("signoff", {}).get("proof", {}).get("revision"):
+                run.pop("idle_rounds", None)
             run["signoff"] = entry
         return f"Posted #{entry['seq']}."
     if tool == "swarm_land":
         revision = workspace.land(run, name)
         run["last_progress"] = time.time()
+        if m.get("landed") != revision:
+            run.pop("idle_rounds", None)
+            run.pop("signoff", None)
         m["landed"] = revision
         return f"Landed on {run['branch']} at {revision}. Hand off to the verifier."
     if tool == "swarm_wait":

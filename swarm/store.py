@@ -62,7 +62,14 @@ def encode(value):
     return json.dumps(value, separators=(",", ":"), allow_nan=False)
 
 
-def create(base: Path, plan: dict) -> Path:
+def roster(members, now):
+    coordinator = {"id": "coordinator", "role": "coordinator", "brief": "Coordinate the team and report verified work."}
+    return {m["id"]: dict(m, state="waiting", cursor=0, wake=0, served=0, turns=0, steps=0,
+                          recoveries=0, input=0, output=0, activity="", token="", started=0,
+                          inflight=None, last_progress=now) for m in [coordinator, *members]}
+
+
+def create(base: Path, plan: dict, *, start=False) -> Path:
     base.parent.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     _private(base.parent)
     _private(base)
@@ -71,19 +78,18 @@ def create(base: Path, plan: dict) -> Path:
         raise ValueError("Invalid plan id")
     directory = Path(tempfile.mkdtemp(prefix=".staging-", dir=base))
     now = time.time()
-    members = [{"id": "coordinator", "role": "coordinator", "brief": "Coordinate the team and report verified work."},
-               *plan["members"]]
-    roster = {m["id"]: dict(m, state="waiting", cursor=0, wake=0, served=0, turns=0, steps=0,
-                             recoveries=0, input=0, output=0, activity="", token="", started=0,
-                             inflight=None, last_progress=now) for m in members}
-    run = dict(plan, id=run_id, created=now, phase="planned", members=roster, turns=0, cost=0,
-               seq=0, summary="", last_progress=now)
+    run = dict(plan, id=run_id, created=now, phase="planned", members=roster(plan["members"], now),
+               turns=0, cost=0, seq=0, summary="", last_progress=now)
+    if start:
+        run.update(approved=now, autonomous=True, phase="preparing" if plan["members"] else "planning")
     file = directory / "run.db"
     file.touch(mode=0o600, exist_ok=False)
     with closing(sqlite3.connect(file)) as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
         db.execute("INSERT INTO state VALUES(1,?)", (encode(run),))
+        if start:
+            Tx(db).event("approved", source="goal" if run["phase"] == "planning" else "team")
         db.commit()
     return directory.rename(base / run_id)
 
@@ -108,6 +114,12 @@ def lease(directory: Path, key: str):
 def live(directory: Path, key="supervisor") -> bool:
     with lease(directory, key) as acquired:
         return not acquired
+
+
+def executing(directory: Path, member: dict) -> bool:
+    """An interrupted member's terminal runner may still own its pending call."""
+    invocation = (member.get("inflight") or {}).get("invocation")
+    return bool(invocation and live(directory, "command-" + invocation))
 
 
 class LostLease(RuntimeError):
