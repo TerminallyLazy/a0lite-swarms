@@ -112,7 +112,7 @@ class HostCase(unittest.TestCase):
     def member(self, body):
         return re.search(r"You are @([\w-]+), the ", body["messages"][0]["content"])[1]
 
-    def terminal(self, *args):
+    def terminal(self, *args, columns=110):
         """Exercise the real Lite input box in a private terminal."""
         import select
         import termios
@@ -120,7 +120,7 @@ class HostCase(unittest.TestCase):
         master, slave = os.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, slave)
-        termios.tcsetwinsize(slave, (32, 110))
+        termios.tcsetwinsize(slave, (32, columns))
         process = subprocess.Popen([sys.executable, self.entry, *args],
                                    env=self.env, cwd=self.project, stdin=slave, stdout=slave, stderr=slave)
         self.addCleanup(process.wait, 5)
@@ -136,6 +136,34 @@ class HostCase(unittest.TestCase):
             return data
 
         return master, process, visible
+
+
+class LiveReport(HostCase):
+    def test_blocked_report_on_narrow_terminal(self):
+        """A clipped summary must not swallow the verdict, warning or command."""
+        self.cli("plan", str(ROOT / "examples/smoke-plan.json"))
+        directory, = store.runs(self.base)
+        summary = "See posts #6–#8. " + "Details follow. " * 24 + "Résumé 日本語"
+        with store.transaction(directory) as tx:
+            tx.run.update(phase="running", autonomous=True)
+            control.finish(tx, summary, "Read-only review.")
+            tx.run["warning"] = "Could not recheck the original checkout."
+        stored = tx.run["summary"]
+        _, _, visible = self.terminal(columns=47)
+        command = f"/swarm result {directory.name}"
+        screen = visible(command.encode()).decode("utf-8")
+        receipt = screen[screen.index(f"Swarm {directory.name}"):screen.index(command)]
+        rows = [line.strip() for line in receipt.replace("\x1b[K", "").splitlines() if line.strip()]
+        self.assertEqual(rows[0], f"Swarm {directory.name} - stopped, unverified")
+        self.assertIn("Blocked - Read-only review. See posts #6-#8.", rows[1])
+        self.assertTrue(rows[-2].endswith("..."))
+        self.assertEqual(rows[-1], "Check the workspace warning.")
+        self.assertTrue(receipt.isascii())
+        result = self.cli("result", directory.name)
+        self.assertIn(f"{directory.name} - stopped, unverified\nBlocked - Read-only review.", result)
+        self.assertIn(summary, result)
+        self.assertIn(tx.run["warning"], result)
+        self.assertEqual(store.snapshot(directory)["summary"], stored)
 
 
 class LiveStatus(HostCase):

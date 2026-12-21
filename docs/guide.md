@@ -40,6 +40,18 @@ The regular Lite agent also knows the plugin. Ask it to run a team, read the boa
 
 Use full IDs when several runs exist. The active chat remembers the selected run. Without a selection, read commands default to the newest run. Commands also work from a shell by replacing `/swarm` with `a0lite swarm`. The status line shows activity for one attached team or a count when several run together. Routine handoffs, retries and alerts stay on the board. Use Lite’s `/statusline` to change its visibility.
 
+## If a result looks garbled
+
+In a shell on the same machine, use the same account, project and Lite home as the original run. Replace `<id>` with the run ID from `a0lite swarm list`.
+
+```sh
+PYTHONIOENCODING=ascii:backslashreplace a0lite swarm result <id>
+```
+
+This reads the full report without restarting the team. It shows non-ASCII characters as escapes for this command only. Use the original UTF-8 report when copying paths or commands. The short chat notification uses plain separators and puts any workspace warning on its own line. A checkout warning can mean that something changed or that Lite could not complete the comparison.
+
+If Lite’s own status icons are also garbled, run `printf 'before \302\267 after\n'` in the terminal and again inside SSH. Each line should show `before · after`. A difference helps locate where the text changes. Share only the test output and client versions when reporting the problem. Saved reports can contain private project data.
+
 ## Live status
 
 Open `/swarm status` in chat or run `a0lite swarm status <id>` in a second terminal. The view checks the local journal every half second and redraws in place when the status changes. Use **↑** and **↓** to scroll, **Home** and **End** to jump, **Esc** to close or **Enter** to leave a snapshot in the terminal. Closing the view leaves the team running.
