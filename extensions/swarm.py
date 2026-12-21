@@ -224,7 +224,7 @@ async def swarm(args):
             receipt = await change(select(base()), "post", verb, tail)
         else:
             receipt = await activate(stage(tail if verb == "--" else args, start=True))
-        if not (chat.running and box.on_terminal()):
+        if not status.in_terminal():
             ui.write(receipt)
         return
     root = base()
@@ -260,7 +260,7 @@ async def swarm(args):
     if verb == "stop" and (note or target and (not target.startswith("@") or len(target) == 1)):
         raise ValueError("Use /swarm stop [id] [@member]")
     receipt = await change(directory, verb, target, note)
-    if not (chat.running and box.on_terminal()):
+    if not status.in_terminal():
         ui.write(receipt)
 
 

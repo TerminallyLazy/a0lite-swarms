@@ -81,7 +81,7 @@ class Display:
         if key in ("escape", "cancel", "q", "enter"):
             menu.done = True
             menu.result = "once" if key == "enter" else None
-        elif key in ("p", "P") and _interactive() and not self.unavailable and self.frame and not self.frame.final:
+        elif key in ("p", "P") and can_follow() and not self.unavailable and self.frame and not self.frame.final:
             menu.done, menu.result = True, "pin"
         elif key in ("home", "ctrl+home"):
             self.offset = 0
@@ -103,7 +103,7 @@ class Display:
         self.offset = max(0, min(self.offset, len(rows) - room))
         title = "Swarm status · " + ("Final" if frame.final else "Live")
         hints = ["Esc close"]
-        if _interactive() and not frame.final:
+        if can_follow() and not frame.final:
             hints.append("P unpin" if self is _panel else "P pin")
         if len(rows) > room:
             title += f"   {self.offset + 1}–{self.offset + room}/{len(rows)}"
@@ -158,8 +158,13 @@ class Display:
 _panel = None
 
 
-def _interactive():
-    return chat.running and chat.meta and box.on_terminal() and session.captured.get() is None
+def in_terminal():
+    # Lite 0.19 renamed the input-loop flag from running to interactive.
+    return getattr(chat, "interactive", getattr(chat, "running", False)) and box.on_terminal()
+
+
+def can_follow():
+    return in_terminal() and bool(chat.meta) and session.captured.get() is None
 
 
 def _replace(display):
@@ -179,7 +184,7 @@ def _remember(value):
 
 
 def unpin():
-    if not _interactive():
+    if not can_follow():
         raise ValueError("Use /swarm status unpin in the Lite chat that owns the panel.")
     _remember(None)
     _replace(None)
@@ -187,7 +192,7 @@ def unpin():
 
 async def pin(root, directory=None, *, fixed=False, display=None):
     """An unnamed pin follows the next selected team. An explicit id stays on that run."""
-    if not _interactive():
+    if not can_follow():
         raise ValueError("Use /swarm status pin in a Lite chat.")
     if directory and not display:
         display = Display(directory)
@@ -206,14 +211,14 @@ async def pin(root, directory=None, *, fixed=False, display=None):
 def follow(directory):
     """Follow a new selection without changing a pin made for a specific run."""
     pref = chat.meta.get(KEY)
-    if (_interactive() and isinstance(pref, dict) and pref.get("project") == directory.parent.name
+    if (can_follow() and isinstance(pref, dict) and pref.get("project") == directory.parent.name
             and not pref.get("fixed") and (not _panel or _panel.directory != directory)):
         _replace(Display(directory))
 
 
 def restore(root, selected):
     pref = chat.meta.get(KEY)
-    if not (_interactive() and isinstance(pref, dict) and pref.get("project") == root.name):
+    if not (can_follow() and isinstance(pref, dict) and pref.get("project") == root.name):
         return
     name = pref.get("id") if pref.get("fixed") else selected or pref.get("id")
     if name and isinstance(name, str):

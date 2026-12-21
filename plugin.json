@@ -2,7 +2,7 @@
   "name": "terminallylazy/a0lite_swarms",
   "title": "Swarms",
   "description": "Start a background team with /swarm. Lite assigns workers, resolves stalls and reports verified results. Follow the live board or pin status above the prompt.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "a0lite": ">=0.16.0,<1",
   "categories": [
     "multi-agent",

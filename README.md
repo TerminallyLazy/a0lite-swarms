@@ -19,7 +19,7 @@ Run these commands in Lite, one at a time.
 
 From a shell, use `a0lite plugins check TerminallyLazy/a0lite-swarms` to inspect the manifest. Once you trust the plugin, install it with `a0lite plugins install -y TerminallyLazy/a0lite-swarms`. The `-y` flag confirms the installation.
 
-Run `/reload` in an existing chat, then `/swarm help`. Append `@v0.2.1` to the GitHub repository name at install time to pin this release. A pinned installation stays on that tag when you run an update.
+Run `/reload` in an existing chat, then `/swarm help`. Append `@v0.2.2` to the GitHub repository name at install time to pin this release. A pinned installation stays on that tag when you run an update.
 
 **Review the code before installing.** Like other Lite plugins, it runs with your OS permissions. **Entering `/swarm <goal>` starts work immediately** and authorizes background model requests and shell commands. There is no default worker, total turn or dollar cap. Set [optional limits](docs/guide.md#configure) before starting if needed. The workspace guardrails cannot confine arbitrary scripts or network activity. Use a separate OS environment for untrusted code.
 

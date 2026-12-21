@@ -173,7 +173,7 @@ def _follow(directory, explicit=False):
 
 def attach(directory):
     """Remember the selected run without dropping the other attached watchers."""
-    if chat.running and chat.meta and box.on_terminal() and session.captured.get() is None:
+    if panel.can_follow():
         chat.update(CHAT_KEY, directory.name)
         if not chat.saved:
             chat.save()
@@ -208,5 +208,5 @@ def reconnect(root):
         for directory in await asyncio.to_thread(_pending, root, saved_run()):
             _follow(directory)
 
-    if chat.running and chat.meta and box.on_terminal() and session.captured.get() is None:
+    if panel.can_follow():
         chat.start(discover())
