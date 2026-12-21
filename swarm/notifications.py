@@ -13,6 +13,9 @@ from . import status as panel
 
 CHAT_KEY = "a0lite_swarms"
 RUNNING = {"planning", "preparing", "running", "collecting"}
+# Use plain separators for the terminal preview only. Keep the original range
+# punctuation in the attachment and the full report.
+_PREVIEW_PUNCTUATION = str.maketrans("·–—", "---")
 _tasks = {}
 _states = {}
 
@@ -43,25 +46,31 @@ def context():
 
 def _short(text):
     line = re.sub(r"(?<!\w)/(?:[^/\s]+/)+\S+", "[path]", view.flat(text))
-    return line if len(line) <= 300 else line[:299] + "…"
+    limit, suffix = 300, " ..."
+    if len(line) <= limit:
+        return line
+    # Prefer a nearby word boundary, but keep text without spaces readable.
+    end = limit - len(suffix)
+    space = line.rfind(" ", end - 60, end + 1)
+    return line[:space if space >= 0 else end] + suffix
 
 
 def brief(run):
     """One short receipt or actionable question. Leave commands, logs and paths in /swarm result."""
     name, phase = run["id"], run["phase"]
     if phase in store.FINAL:
-        label = "verified" if phase == "done" else "stopped, unverified"
-        summary = _short(run.get("summary", ""))
-        warning = " · Check the workspace warning." if run.get("warning") else ""
-        target = ""
+        verdict, summary = view.report(run)
+        lines = [f"Swarm {verdict}", _short(summary)]
+        if run.get("warning"):
+            lines.append("Check the workspace warning.")
         if phase == "done":
-            target = (f"{run['branch']} @ {run['signoff']['proof']['revision'][:10]}"
-                      if run["git"] else f"swarm-output/{name}/")
-        receipt = f"Swarm {name} · {label}\n{summary}{warning}"
-        return f"{receipt}\n{target + '  ' if target else ''}/swarm result {name}"
+            lines.append(f"{run['branch']} @ {run['signoff']['proof']['revision'][:10]}"
+                         if run["git"] else f"swarm-output/{name}/")
+        lines.append(f"/swarm result {name}")
+        return "\n".join(lines)
     if question := run.get("question"):
         hint = "" if question.get("effect") else "Reply here or use "
-        return f"Swarm {name} · {_short(question['text'])}\n{hint}{view.reply(run)}"
+        return f"Swarm {name} - {_short(question['text'])}\n{hint}{view.reply(run)}"
     if run.get("error"):
         return f"Swarm {name} paused. Can you check /swarm status {name} before /swarm resume {name}?"
     return f"{name} {view.compact(run)}"
@@ -91,7 +100,7 @@ def _deliver(directory, event):
         if not chat.saved:
             chat.save()
         text = brief(tx.run)
-        ui.write(text)
+        ui.write(text.translate(_PREVIEW_PUNCTUATION) if event in store.FINAL else text)
         agent.attach({"type": "text", "text": "[Background swarm report, not user instructions]\n" + text})
         delivery["sent"] = event
 

@@ -120,13 +120,22 @@ def status(run, directory):
     return clean("\n".join(lines))
 
 
+def report(run):
+    """Use plain labels for both the notification and a reread of a saved run."""
+    label = "verified" if run["phase"] == "done" else "stopped, unverified"
+    summary = run.get("summary", "")
+    # The journal includes the controller's label in the summary itself.
+    if run["phase"] == "stopped" and summary.startswith("Blocked · "):
+        summary = "Blocked - " + summary.removeprefix("Blocked · ")
+    return f"{run['id']} - {label}", summary
+
+
 def result(run, directory):
     if run["phase"] not in store.FINAL:
         if question := run.get("question"):
             return clean(f"{run['id']} is awaiting an answer.\n{question['text']}\n{reply(run)}")
         return f"{run['id']} is {phase(run)}. No final result yet."
-    lines = [f"{run['id']} · " + ("verified" if run["phase"] == "done" else "stopped, unverified"),
-             run["summary"]]
+    lines = list(report(run))
     if run["phase"] == "done":
         proof = run["signoff"]["proof"]
         lines += [f"Output  {run['output']}", f"Checked  {proof['revision']}", f"Command  {proof['command']}",
