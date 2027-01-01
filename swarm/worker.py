@@ -116,12 +116,12 @@ class Turn:
                 tx.event("dispatch_terminal", self.name, invocation=self.invocation, pid=os.getpid())
             self.dispatched = True
             previous = ""
-            result = await native.run(command=command, reset=True, wait=30)
+            result = await native.run(command=command, session=0, reset=True)
             while isinstance(result, tools.Result) and result.ok is None:
                 # Lite returns only newly received bytes on each wait. Drop its
                 # trailing continuation hint while preserving bounded output.
                 previous = tools.shorten(previous + result.text.rpartition("\n")[0] + "\n")
-                result = await native.run(wait=30)
+                result = await native.run(session=0)
             if previous and isinstance(result, tools.Result):
                 result.text = tools.shorten(previous + result.text)
             if self.verifier and isinstance(result, tools.Result) and result.ok:

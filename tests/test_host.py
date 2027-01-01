@@ -126,14 +126,16 @@ class HostCase(unittest.TestCase):
         self.addCleanup(process.wait, 5)
         self.addCleanup(process.kill)
 
-        def visible(*markers):
+        def visible(*markers, after=None):
             data = b""
             until = time.monotonic() + 5
-            while not all(marker in data for marker in markers):
+            while True:
+                frame = data.partition(after)[2] if after else data
+                if all(marker in frame for marker in markers):
+                    return frame
                 if not select.select([master], [], [], max(0, until - time.monotonic()))[0]:
                     self.fail(f"Lite did not display {markers!r}: {data[-500:]!r}")
                 data = re.sub(rb"\x1b\[[0-9;]*m", b"", data + os.read(master, 65536))
-            return data
 
         return master, process, visible
 
@@ -191,7 +193,8 @@ class LiveStatus(HostCase):
         os.write(master, b"\x03")
         visible(b"Commands")
         os.write(master, b"/reload\r")
-        visible(b"@impl working", b"5,678 tokens", b"Run /info")
+        # Ignore panel redraws buffered before the new process printed its banner.
+        visible(b"@impl working", b"5,678 tokens", after=b"Run /info")
         self.assertEqual(self.cli("status"), self.cli("status", "once", directory.name))
         self.assertEqual(store.snapshot(directory), tx.run)
         with store.transaction(directory) as tx:

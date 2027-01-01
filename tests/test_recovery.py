@@ -33,9 +33,13 @@ class Recovery(HostCase):
                 # inference here, before it hands any more work to the terminal.
                 self.requested.set()
                 self.release.wait(15)
-            return [("terminal", {"command": """echo two >> records && python3 -c 'import time; time.sleep(2); print("both committed")'"""})]
+            # Lite yields after a quiet question. The runner must wait on the same
+            # session and preserve both chunks without resending the command.
+            command = ("echo two >> records && echo 'second record?' && "
+                       "python3 -c 'import time; time.sleep(4)' && echo 'both committed'")
+            return [("terminal", {"command": command})]
         if len(results) == 2:
-            self.assertIn("both committed", results[-1])
+            self.assertIn("second record?\nboth committed", results[-1])
             return [("post_message", {"text": "@verifier check records"})]
         return [("swarm_wait", {})]
 
