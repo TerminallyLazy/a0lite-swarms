@@ -85,6 +85,15 @@ class ForegroundReply(HostCase):
         done = [m["content"] for m in messages if m["role"] == "tool"]
         latest = messages[-1]["content"]
         if "swarm_status" in tools:  # The user's ordinary Lite chat.
+            if self.goal in messages[1]["content"]:
+                # An empty roster is invalid for previews but allowed for an explicit start.
+                if not done:
+                    return [("swarm_plan", {"goal": self.goal, "start": False, "members": []})]
+                if len(done) == 1:
+                    self.assertIn("at least one worker", latest)
+                    return [("swarm_plan", {"goal": self.goal, "start": True, "members": []})]
+                self.assertIn("started in the background", latest)
+                return "Started."
             if not done:
                 self.assertIn("a0lite-swarms", messages[0]["content"])
                 self.assertTrue({"swarm_plan", "swarm_manage"} <= tools)
@@ -118,15 +127,19 @@ class ForegroundReply(HostCase):
                 return [("post_message", {"kind": "result", "text": "@coordinator locale verified"})]
         return [("swarm_wait", {})]
 
+    def chat(self, message):
+        chat = subprocess.run([sys.executable, self.entry], cwd=self.project, env=self.env, text=True,
+                              input=message + "\n", capture_output=True, timeout=20)
+        if self.errors:
+            raise self.errors[0]
+        self.assertEqual(chat.returncode, 0, chat.stdout + chat.stderr)
+
     def test_lite_relays_current_answer(self):
-        self.cli(self.goal)
+        self.chat(self.goal)
         directory, = store.runs(self.base)
         self.run_id = directory.name
         self.wait(directory, lambda state: state.get("question"))
-        chat = subprocess.run([sys.executable, self.entry], cwd=self.project, env=self.env, text=True,
-                              input=f"Tell swarm {self.run_id} my chosen locale is en-GB.\n",
-                              capture_output=True, timeout=20)
-        self.assertEqual(chat.returncode, 0, chat.stdout + chat.stderr)
+        self.chat(f"Tell swarm {self.run_id} my chosen locale is en-GB.")
         run = self.wait(directory, lambda state: state["phase"] in store.FINAL or state.get("question"))
         self.assertEqual(run["phase"], "done", run.get("question") or run["summary"])
         self.assertEqual((Path(run["output"]) / "writer/locale.txt").read_text(), "en-GB\n")

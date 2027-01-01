@@ -6,6 +6,7 @@ tools in order. A receipt is durable before another tool is allowed to start.
 """
 
 import asyncio
+import inspect
 import json
 import os
 import time
@@ -104,6 +105,15 @@ class Turn:
 
         async def run_terminal(command):
             guard.check(command, self.cwd, self.scratch, verifier=self.verifier)
+            # Check both calls before a signature mismatch can look like a lost PTY result.
+            resume = {"session": 0}
+            start = dict(resume, command=command, reset=True)
+            try:
+                signature = inspect.signature(native.run)
+                signature.bind(**start)
+                signature.bind(**resume)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Incompatible Lite terminal: {exc}") from exc
             before, gap = _evidence(self.run) if self.verifier else ("", "")
             observation = effects.capture(self.run, self.name, command)
             # Fresh foreground sessions give every command a known working directory.
@@ -116,12 +126,12 @@ class Turn:
                 tx.event("dispatch_terminal", self.name, invocation=self.invocation, pid=os.getpid())
             self.dispatched = True
             previous = ""
-            result = await native.run(command=command, session=0, reset=True)
+            result = await native.run(**start)
             while isinstance(result, tools.Result) and result.ok is None:
                 # Lite returns only newly received bytes on each wait. Drop its
                 # trailing continuation hint while preserving bounded output.
                 previous = tools.shorten(previous + result.text.rpartition("\n")[0] + "\n")
-                result = await native.run(session=0)
+                result = await native.run(**resume)
             if previous and isinstance(result, tools.Result):
                 result.text = tools.shorten(previous + result.text)
             if self.verifier and isinstance(result, tools.Result) and result.ok:

@@ -76,3 +76,43 @@ class Recovery(HostCase):
         self.assertFalse(run.get("question"))
         self.assertEqual(run["phase"], "done", run["summary"])
         self.assertEqual((Path(run["output"]) / "writer/records").read_text(), "one\ntwo\n")
+
+
+class TerminalContract(HostCase):
+    def response(self, body):
+        if not body.get("tools"):
+            return json.dumps({"id": "contract", "members": [
+                {"id": "writer", "role": "worker", "brief": "Write a file."},
+                {"id": "verifier", "role": "verifier", "brief": "Check the file."},
+            ]})
+        if self.member(body) == "writer":
+            return [("terminal", {"command": "echo test > marker"}), ("swarm_wait", {})]
+        return [("swarm_wait", {})]
+
+    def test_incompatible_start_fails_before_dispatch(self):
+        self.check_incompatible("command='', session=0")  # No reset keyword.
+
+    def test_incompatible_continuation_fails_before_dispatch(self):
+        self.check_incompatible("command, session=0, reset=False")  # Command required on wait.
+
+    def check_incompatible(self, parameters):
+        extensions = self.home / "config/.a0lite/extensions"
+        extensions.mkdir()
+        (extensions / "incompatible.py").write_text(f"""from extensions.tools import tool
+
+@tool("terminal", "Incompatible terminal", {{}})
+async def incompatible({parameters}):
+    raise AssertionError("An incompatible terminal must never be called")
+""")
+        self.cli("Write a file with the test terminal.")
+        directory, = store.runs(self.base)
+        self.wait(directory, lambda run: (m := run["members"].get("writer")) and m["steps"]
+                  and m["state"] in ("waiting", "review"))
+        with store.transaction(directory, write=False) as tx:
+            self.assertIsNone(tx.run["members"]["writer"]["inflight"])
+            events = tx.db.execute("SELECT kind, data FROM events WHERE member='writer'")
+            events = [(kind, json.loads(data)) for kind, data in events]
+            self.assertNotIn("dispatch_terminal", [kind for kind, _ in events])
+            self.assertEqual([e["ok"] for kind, e in events if kind == "receipt" and e["tool"] == "terminal"], [False])
+            receipt = next(m for m in tx.history("writer") if m["role"] == "tool")
+            self.assertIn("Incompatible Lite terminal", receipt["content"])

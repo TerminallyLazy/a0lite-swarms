@@ -311,7 +311,8 @@ else:
     async def swarm_plan(goal, id="", members=None, start=False):
         if type(start) is not bool:
             raise ValueError("start must be a boolean")
-        raw = goal if start and members is None else dict(id=id or goal, goal=goal, members=members)
+        # Some tool clients fill in [] for an omitted roster. Previews still require a team.
+        raw = goal if start and members in (None, []) else dict(id=id or goal, goal=goal, members=members)
         directory = stage(raw, start=start)
         if start:
             return await activate(directory)
